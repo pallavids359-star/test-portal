@@ -208,7 +208,7 @@ app.get('/api/a/home', admin, async (q, r) => r.json({
     const by = all("SELECT subject, count(*) n, sum(type='NUM') num FROM questions WHERE test_id=? GROUP BY subject ORDER BY min(pos)", t.id);
     return { ...t, by, missing: [...want].filter(x => !have.has(x)) };
   }),
-  address: await lanAddress()
+  address: SECURE ? `https://${q.get('host')}` : await lanAddress(), online: SECURE
 }));
 app.get('/api/a/template/:what', admin, async (q, r) => q.params.what === 'students'
   ? xlsx(r, 'students-template.xlsx', await X.book('Students', X.SH, [['Sample Student', 'JE27001', '12', 'Star', 'A']], [28, 16, 10, 14, 10]))
@@ -347,9 +347,43 @@ app.post('/api/a/password', admin, async (q, r) => {
   if (!await check(str(q.body?.now), one("SELECT v FROM settings WHERE k='admin'").v)) throw new Fail(401, 'The present password is wrong.');
   run("UPDATE settings SET v=? WHERE k='admin'", await hash(n)); run('DELETE FROM sessions WHERE student_id IS NULL AND token<>?', q.s.token); log('Admin password changed'); r.json({ ok: 1 });
 });
-app.get('/api/a/backup', admin, (q, r) => {
-  const f = path.join(DATA, `backup-${Date.now()}.db`); db.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`);
-  r.download(f, `cbt-backup-${new Date().toISOString().slice(0, 10)}.db`, () => fs.rm(f, () => { }));
+// A backup is one file with everything: the database and, in the table "files", the pictures.
+const PICTURE = /^[\p{L}\p{N}_ ()-][\p{L}\p{N}_. ()-]*\.(png|jpe?g|gif|webp)$/iu;
+function makeBackup(name) {
+  const f = path.join(DATA, name); fs.rmSync(f, { force: true }); db.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`);
+  const b = new DatabaseSync(f); b.exec('DELETE FROM sessions; CREATE TABLE files(test INTEGER, name TEXT, data BLOB); BEGIN');
+  const add = b.prepare('INSERT INTO files VALUES(?,?,?)');
+  for (const t of all('SELECT id FROM tests')) { const dir = path.join(IMG, String(t.id)); if (fs.existsSync(dir)) for (const n of fs.readdirSync(dir)) if (PICTURE.test(n)) add.run(t.id, n, fs.readFileSync(path.join(dir, n))); }
+  b.exec('COMMIT'); b.close(); return f;
+}
+app.get('/api/a/backup', admin, (q, r) => { const f = makeBackup(`download-${Date.now()}.db`); r.download(f, `cbt-backup-${new Date().toISOString().slice(0, 10)}.db`, () => fs.rm(f, () => { })); });
+const upBig = multer({ dest: path.join(DATA, 'incoming'), limits: { fileSize: 200e6, files: 1 } });
+app.post('/api/a/restore', admin, upBig.single('file'), (q, r) => {
+  if (!q.file) throw new Fail(400, 'Choose a backup file.');
+  const from = q.file.path; let b;
+  try {
+    if (q.body?.confirm !== 'yes') throw new Fail(400, 'Not confirmed.');
+    if (one('SELECT 1 FROM attempts WHERE submitted IS NULL')) throw new Fail(409, 'A student is writing a test now. Restore after the test is over.');
+    const T = ['students', 'tests', 'questions', 'attempts', 'answers'], bad = () => new Fail(400, 'This is not a backup from this portal.');
+    const fd = fs.openSync(from), head = Buffer.alloc(16); fs.readSync(fd, head, 0, 16, 0); fs.closeSync(fd); if (head.toString('latin1') !== 'SQLite format 3\0') throw bad();
+    let rows, pics = [];
+    try {
+      b = new DatabaseSync(from); b.exec('PRAGMA trusted_schema=OFF'); if (b.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw 0;
+      rows = Object.fromEntries(T.map(t => [t, b.prepare(`SELECT * FROM ${t}`).all()]));
+      if (b.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='files'").get()) pics = b.prepare('SELECT test,name,data FROM files').all();
+    } catch { throw bad(); }
+    makeBackup('before-restore.db');
+    tx(() => {
+      run('DELETE FROM sessions WHERE student_id IS NOT NULL'); [...T].reverse().forEach(t => db.exec(`DELETE FROM ${t}`));
+      for (const t of T) {
+        const cols = db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name).filter(c => !rows[t].length || c in rows[t][0]); // older backups can have fewer columns
+        const add = db.prepare(`INSERT INTO ${t}(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`); rows[t].forEach(x => add.run(...cols.map(c => x[c])));
+      }
+    });
+    fs.rmSync(IMG, { recursive: true, force: true }); fs.mkdirSync(IMG, { recursive: true }); const ids = new Set(rows.tests.map(t => t.id)); let n = 0;
+    for (const p of pics) if (ids.has(p.test) && PICTURE.test(p.name) && magic(Buffer.from(p.data))) { const dir = path.join(IMG, String(p.test)); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, path.basename(p.name)), p.data); n++; }
+    ranks.clear(); fails.clear(); log('Backup restored'); r.json({ students: rows.students.length, tests: rows.tests.length, questions: rows.questions.length, pictures: n });
+  } finally { try { b?.close(); } catch { /* already closed */ } fs.rmSync(from, { force: true }); }
 });
 
 app.use('/api', (q, r) => r.status(404).json({ error: 'Not found.' }));

@@ -1,2 +1,10 @@
 node_modules
-data
+# Never publish student data, passwords, backups or question papers
+/data
+data-*
+*.db
+*.db-*
+*.xlsx
+!backend/samples/*.xlsx
+JEE-*-paper
+.env

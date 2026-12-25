@@ -94,12 +94,23 @@ Excel superscripts and subscripts are lost on upload. Use LaTeX (`$x^2$`, `$H_2O
 
 ## Put it online
 
-The project has a `Dockerfile`. Any host that runs a container with a **permanent disk** works.
+The steps below are for Railway. Any host that runs a `Dockerfile` with a **permanent disk** also works.
 
-- Mount the permanent disk at `/data`. Without it, all answers are lost on a restart.
+```
+npm i -g @railway/cli
+railway login
+railway init
+railway up --detach
+railway volume add --mount-path /data
+railway domain
+```
+
+- Set the variable `ADMIN_PASSWORD` to a strong password on the service.
+- The permanent disk must be at `/data`. Without it, everything is lost at each restart.
 - Run **one** copy only. The database is a single file.
-- Set `ADMIN_PASSWORD` to a strong password.
-- Use an `https` address. The container sets `HTTPS=1`, so sign-in does not work over plain `http`.
+- Use the `https` address. Sign-in does not work over plain `http` there.
+- To move your data: download a backup in **Settings** on your PC, then restore it in **Settings** on the website.
+- Use only one of the two for an exam. The PC and the website do not share results.
 
 | Setting | Meaning | Default |
 |---|---|---|
