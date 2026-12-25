@@ -128,15 +128,19 @@ function scoreOf(t, sid, deep) {
 
 /* ---------- student ---------- */
 const GRACE = 10e3; // answers already on their way when time ends are still accepted
-const finish = (a, auto) => { run('UPDATE attempts SET submitted=?, auto=? WHERE id=? AND submitted IS NULL', Math.min(Date.now(), a.ends), auto ? 1 : 0, a.id); ranks.delete(a.test_id); };
+const LEAVES = 3; // the test is submitted when a student leaves it this many times
+// auto: 0 = the student submitted, 1 = time was over, 2 = left the test too many times
+const finish = (a, auto) => { run('UPDATE attempts SET submitted=?, auto=? WHERE id=? AND submitted IS NULL', Math.min(Date.now(), a.ends), Number(auto), a.id); ranks.delete(a.test_id); };
 setInterval(() => { for (const a of all('SELECT * FROM attempts WHERE submitted IS NULL AND ends<?', Date.now() - GRACE)) finish(a, 1); run('DELETE FROM sessions WHERE expires<?', Date.now()); }, 3000).unref();
 const mine = q => { const a = one('SELECT * FROM attempts WHERE id=? AND student_id=?', id(q.body?.attempt), q.s.student_id); if (!a) throw new Fail(404, 'Attempt not found.'); return a; };
 
+// A student whose test ended for leaving it may be let in again, so the answers stay closed until the test is over.
+const held = (auto, t) => auto === 2 && Date.now() < t.closes;
 app.get('/api/s/home', student, (q, r) => {
   const now = Date.now();
-  r.json({ now, tests: all('SELECT t.*, (SELECT count(*) FROM questions WHERE test_id=t.id) n, a.id aid, a.submitted sub, a.ends FROM tests t LEFT JOIN attempts a ON a.test_id=t.id AND a.student_id=? ORDER BY t.opens DESC', q.s.student_id).filter(t => t.n && t.opens && (t.active || t.aid)).map(t => ({
-    id: t.id, score: t.sub && t.published ? scoreOf(t, q.s.student_id) : null, taken: t.sub, name: t.name, minutes: t.minutes, opens: t.opens, closes: t.closes, n: t.n, mc: t.mc, mw: t.mw,
-    state: t.aid ? (t.sub ? (t.published ? 'result' : 'submitted') : 'running') : now < t.opens ? 'upcoming' : now >= t.closes ? 'closed' : 'open',
+  r.json({ now, tests: all('SELECT t.*, (SELECT count(*) FROM questions WHERE test_id=t.id) n, a.id aid, a.submitted sub, a.auto, a.ends FROM tests t LEFT JOIN attempts a ON a.test_id=t.id AND a.student_id=? ORDER BY t.opens DESC', q.s.student_id).filter(t => t.n && t.opens && (t.active || t.aid)).map(t => ({
+    id: t.id, score: t.sub && t.published && !held(t.auto, t) ? scoreOf(t, q.s.student_id) : null, taken: t.sub, name: t.name, minutes: t.minutes, opens: t.opens, closes: t.closes, n: t.n, mc: t.mc, mw: t.mw,
+    state: t.aid ? (t.sub ? (t.published && !held(t.auto, t) ? 'result' : 'submitted') : 'running') : now < t.opens ? 'upcoming' : now >= t.closes ? 'closed' : 'open',
     sections: all('SELECT subject, sum(type=\'MCQ\') mcq, sum(type=\'NUM\') num FROM questions WHERE test_id=? GROUP BY subject ORDER BY min(pos)', t.id)
   })) });
 });
@@ -158,12 +162,12 @@ app.post('/api/s/start', student, (q, r) => {
     qs.sort((x, y) => subs.indexOf(x.subject) - subs.indexOf(y.subject) || x.type.localeCompare(y.type) || (w.get(x.id) < w.get(y.id) ? -1 : 1));
   }
   // The key, solution, chapter and concept are never sent during the test.
-  r.json({ attempt: a.id, away: a.away, ends: a.ends, now: Date.now(), test: { id: t.id, name: t.name, mc: t.mc, mw: t.mw }, questions: qs.map(x => ({ id: x.id, subject: x.subject, type: x.type, text: x.text, options: x.options, image: x.image, oimages: x.oimages })), answers: all('SELECT q_id q, ans a, secs t, seen, rev, at FROM answers WHERE attempt_id=?', a.id) });
+  r.json({ attempt: a.id, away: a.away, leaves: LEAVES, ends: a.ends, now: Date.now(), test: { id: t.id, name: t.name, mc: t.mc, mw: t.mw }, questions: qs.map(x => ({ id: x.id, subject: x.subject, type: x.type, text: x.text, options: x.options, image: x.image, oimages: x.oimages })), answers: all('SELECT q_id q, ans a, secs t, seen, rev, at FROM answers WHERE attempt_id=?', a.id) });
 });
 const upsert = 'INSERT INTO answers VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET ans=excluded.ans, secs=max(secs,excluded.secs), seen=max(seen,excluded.seen), rev=excluded.rev, at=excluded.at';
 app.post('/api/s/save', student, (q, r) => {
   const a = mine(q), now = Date.now(), items = q.body.items;
-  if (a.submitted || now > a.ends + GRACE) { if (!a.submitted) finish(a, 1); return r.json({ over: 1 }); }
+  if (a.submitted || now > a.ends + GRACE) { if (!a.submitted) finish(a, 1); return r.json({ over: 1, left: a.auto === 2 }); }
   if (!Array.isArray(items) || items.length > 300) throw new Fail(400, 'Answers could not be read.');
   const max = Math.ceil((now - a.started) / 1000) + 5;
   if (items.length) tx(() => {
@@ -175,6 +179,7 @@ app.post('/api/s/save', student, (q, r) => {
     }
   });
   const away = Math.min(20, Math.max(0, Math.trunc(Number(q.body.away)) || 0)); if (away) run('UPDATE attempts SET away=away+? WHERE id=?', away, a.id);
+  if (away && a.away + away >= LEAVES) { finish(a, 2); log(`Test ended after leaving it ${a.away + away} times: ${one('SELECT roll FROM students WHERE id=?', a.student_id).roll}`); return r.json({ over: 1, left: true }); }
   r.json({ ends: a.ends, now });
 });
 app.post('/api/s/submit', student, (q, r) => { const a = mine(q); if (!a.submitted) finish(a, Date.now() > a.ends - 2000); r.json({ ok: 1 }); });
@@ -183,6 +188,7 @@ app.get('/api/s/result/:test', student, (q, r) => {
   if (!t.published) throw new Fail(403, 'The result is not published yet.');
   const v = ranked(t), s = v.rows.find(x => x.at.student === q.s.student_id);
   if (!s) throw new Fail(404, 'There is no result for you in this test.');
+  if (held(s.at.auto, t)) throw new Fail(403, 'Your test ended because you left it. The result opens when the test time is over.');
   r.json({ cls: v.cls ??= Score.perQuestion(v.rows.map(x => x.at), v.qs), test: t, questions: v.qs, at: s.at, rank: s.rank, pc: s.pc, of: v.rows.length, running: Date.now() < t.closes });
 });
 app.get('/img/:test/:file', (q, r) => {
@@ -341,7 +347,7 @@ app.post('/api/a/time', admin, (q, r) => {
   const a = one('SELECT a.*, s.roll FROM attempts a JOIN students s ON s.id=a.student_id WHERE a.id=?', id(q.body?.attempt)), m = Number(q.body?.minutes);
   if (!a) throw new Fail(404, 'Attempt not found.');
   if (!(Number.isInteger(m) && m >= 1 && m <= 180)) throw new Fail(400, 'Enter 1 to 180 minutes.');
-  run('UPDATE attempts SET ends=?, submitted=NULL, auto=0 WHERE id=?', a.submitted ? Date.now() + m * 60e3 : a.ends + m * 60e3, a.id); ranks.delete(a.test_id);
+  run('UPDATE attempts SET ends=?, submitted=NULL, auto=0, away=CASE WHEN auto=2 THEN 0 ELSE away END WHERE id=?', a.submitted ? Date.now() + m * 60e3 : a.ends + m * 60e3, a.id); ranks.delete(a.test_id);
   log(`${a.submitted ? 'Test reopened' : 'Extra time'}: ${a.roll}, ${m} minutes`); r.json({ ok: 1 });
 });
 app.put('/api/a/questions/:id/key', admin, (q, r) => {

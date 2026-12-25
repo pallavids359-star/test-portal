@@ -9,7 +9,7 @@ export const closeFull = () => { if (document.fullscreenElement) document.exitFu
 
 export class TestEngine {
   constructor(d, { onOver, onKicked }) {
-    Object.assign(this, { id: d.attempt, test: d.test, questions: d.questions, offset: d.now - Date.now(), ends: d.ends, cur: 0, online: true, over: false, dirty: new Set(), last: performance.now(), clears: 0, listeners: new Set(), onOver, onKicked, beat: 0, late: 0, away: d.away || 0, unsent: 0, out: false });
+    Object.assign(this, { id: d.attempt, test: d.test, questions: d.questions, offset: d.now - Date.now(), ends: d.ends, cur: 0, online: true, over: false, dirty: new Set(), last: performance.now(), clears: 0, listeners: new Set(), onOver, onKicked, beat: 0, late: 0, away: d.away || 0, leaves: d.leaves, unsent: 0, out: false });
     this.map = new Map(d.questions.map(q => [q.id, { a: null, t: 0, seen: 0, rev: 0 }]));
     const saved = new Map(d.answers.map(x => [x.q, x.at]));
     d.answers.forEach(x => this.map.set(x.q, { a: x.a, t: x.t, seen: x.seen, rev: x.rev }));
@@ -25,14 +25,14 @@ export class TestEngine {
     // Leaving the test: another tab, another window, or closing full screen. Each time is counted once, and the questions stay hidden until the student comes back.
     this.full = !!document.fullscreenElement;
     this.onHide = () => { if (document.hidden) this.leave(); };
-    this.onBlur = () => this.leave();
+    this.onBlur = () => { clearTimeout(this.away1); this.away1 = setTimeout(() => { if (!document.hasFocus()) this.leave(); }, 600); }; // a pop-up that closes at once is not counted
     this.onFull = () => { if (document.fullscreenElement) this.full = true; else if (this.full) this.leave(); };
     addEventListener('blur', this.onBlur); document.addEventListener('fullscreenchange', this.onFull);
     this.onLeave = e => { if (this.dirty.size && !this.online) e.preventDefault(); };
     document.addEventListener('visibilitychange', this.onHide); addEventListener('beforeunload', this.onLeave);
     const first = this.questions.findIndex(q => !this.map.get(q.id).seen); this.go(first < 0 ? 0 : first);
   }
-  stop() { this.over = true; clearInterval(this.timer); clearTimeout(this.soon); clearTimeout(this.retry); document.removeEventListener('visibilitychange', this.onHide); removeEventListener('beforeunload', this.onLeave); removeEventListener('blur', this.onBlur); document.removeEventListener('fullscreenchange', this.onFull); closeFull(); }
+  stop() { this.over = true; clearInterval(this.timer); clearTimeout(this.away1); clearTimeout(this.soon); clearTimeout(this.retry); document.removeEventListener('visibilitychange', this.onHide); removeEventListener('beforeunload', this.onLeave); removeEventListener('blur', this.onBlur); document.removeEventListener('fullscreenchange', this.onFull); closeFull(); }
   leave() { if (this.out || this.over) return; this.out = true; this.away++; this.unsent++; this.flush(true); this.emit(); }
   async back() { await openFull(); this.full = !!document.fullscreenElement; this.out = false; this.emit(); }
   subscribe(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
@@ -61,7 +61,7 @@ export class TestEngine {
     return this.busy = api('/s/save', { attempt: this.id, items, away }).then(r => {
       this.online = true; this.unsent -= away; ids.forEach((q, i) => { if (before[i] === snap(q)) this.dirty.delete(q); });
       if (!this.dirty.size) this.forget();
-      if (r.over) return this.finish();
+      if (r.over) return this.finish(r.left);
       this.ends = r.ends; this.offset = r.now - Date.now();
     }).catch(e => {
       if (e.status === 401) { this.stop(); return this.onKicked(); }
@@ -69,7 +69,7 @@ export class TestEngine {
     }).finally(() => { this.busy = null; this.emit(); if (this.again && this.online) { this.again = false; this.flush(); } });
   }
   forget() { try { localStorage.removeItem(KEY(this.id)); } catch { /* storage is off */ } }
-  finish() { if (this.over) return; this.stop(); this.forget(); this.onOver(); }
+  finish(left) { if (this.over) return; this.stop(); this.forget(); this.onOver(left); }
   async submit() {
     if (this.over || this.sending) return; this.sending = true; this.count(); this.dirty.add(this.q.id);
     try {

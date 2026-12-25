@@ -41,7 +41,7 @@ function Results({ home }) {
 function Instructions({ t, me, start }) {
   return <div className="wrap"><section className="hero"><div><p>{me.name}, {me.roll}</p><h1>{t.name}</h1><p>{t.minutes} minutes, {t.n * t.mc} marks</p></div><Btn kind="p" run={start}>Start test</Btn></section>
     <div className="g" style={{ '--w': '300px' }}><section className="card"><h2>Paper and marking</h2><table><thead><tr><th>Section</th><th>MCQ</th><th>Numerical</th><th>Marks</th></tr></thead><tbody>{t.sections.map(x => <tr key={x.subject}><td>{x.subject}</td><td>{x.mcq}</td><td>{x.num}</td><td>{(x.mcq + x.num) * t.mc}</td></tr>)}</tbody></table><p style={{ marginTop: 12 }}>+{t.mc} for correct, {t.mw ? '−' + t.mw : 'no marks lost'} for wrong, 0 if not answered.</p></section>
-      <section className="card"><h2>Before you start</h2><ul style={{ paddingLeft: 20, marginBottom: 0 }}><li>The test ends at {when(t.closes)} for everyone, even if you start late.</li><li>Every answer is saved as you select it. If this computer stops, sign in again to continue.</li><li>An answer marked for review is still evaluated.</li><li><b>Do not switch to another tab or window.</b> The test opens in full screen. If you leave it, the questions are hidden, the time keeps running, and the invigilator sees how many times you left.</li><li>The test submits itself when the time is over.</li></ul></section></div></div>;
+      <section className="card"><h2>Before you start</h2><ul style={{ paddingLeft: 20, marginBottom: 0 }}><li>The test ends at {when(t.closes)} for everyone, even if you start late.</li><li>Every answer is saved as you select it. If this computer stops, sign in again to continue.</li><li>An answer marked for review is still evaluated.</li><li><b>Do not switch to another tab or window.</b> The test opens in full screen. If you leave it, you get a warning. <b>If you leave 3 times, your test is submitted and you cannot continue.</b> Refreshing the page also counts.</li><li>The test submits itself when the time is over.</li></ul></section></div></div>;
 }
 function Result({ id, me }) {
   const [d, setD] = useState(null); useEffect(() => { let on = true; api('/s/result/' + id).then(x => on && setD(x)).catch(e => { fail(e); go('result'); }); return () => { on = false; }; }, [id]);
@@ -60,7 +60,8 @@ export default function Student({ me, signOut }) {
   const start = async id => {
     engine.current?.stop(); const full = openFull(); let d; try { d = await api('/s/start', { test: id }); } catch (e) { await full; closeFull(); throw e; }
     await full;
-    engine.current = new TestEngine(d, { onOver: async () => { // open the result at once, unless the college is holding it back
+    engine.current = new TestEngine(d, { onOver: async left => { // open the result at once, unless the college is holding it back
+      if (left) { setMode('left'); scrollTo(0, 0); return; }
       let ok = false; try { await api('/s/result/' + id); ok = true; } catch { /* not published yet */ }
       if (ok) { toast('Test submitted. This is your result.'); setMode(''); go('result/' + id); } else setMode('done');
       scrollTo(0, 0);
@@ -71,6 +72,7 @@ export default function Student({ me, signOut }) {
   // During the test the menu is hidden, so a student cannot leave the test by mistake.
   if (mode === 'test') return <Plain user={user(() => setWarn(true))} home={'#' + page}><Test engine={engine.current} />{warn && <Modal label="Writing a test" onClose={() => setWarn(false)}><h2>You are writing a test</h2><p>The timer keeps running if you sign out. Submit the test first, or keep writing.</p><div><Btn kind="p" run={() => setWarn(false)}>Keep writing</Btn></div></Modal>}</Plain>;
   if (mode === 'done') return <Plain user={user(signOut)}><div className="wrap"><section className="hero"><div><h1>Your test is submitted</h1><p>{me.name}, all your answers are saved.</p></div><Btn kind="p" run={leave}>Back to my tests</Btn></section></div></Plain>;
+  if (mode === 'left') return <Plain user={user(signOut)}><div className="wrap"><section className="card stop"><div className="n">!</div><h1>Your test was submitted</h1><p>You left the test 3 times, so it ended. Your answers are saved, and your result opens when the test time is over.</p><p className="m">If this happened by mistake, tell the invigilator now.</p><Btn kind="p" run={leave}>Back to my tests</Btn></section></div></Plain>;
   if (mode === 'kicked') return <Plain><div className="wrap"><section className="card"><h2>You are signed in on another computer</h2><p style={{ margin: '10px 0' }}>This computer cannot save answers any more. Continue on the other computer, or sign in here again.</p><Btn kind="p" run={signOut}>Sign in</Btn></section></div></Plain>;
   const t = page === 'cbt' && arg && home?.tests.find(x => x.id === +arg && x.state === 'open');
   return <Layout menu={MENU} current={['cbt', 'result'].includes(page) ? page : 'overview'} home="#overview" user={{ name: me.name, note: me.roll }} signOut={signOut}>

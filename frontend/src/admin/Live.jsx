@@ -18,6 +18,6 @@ function Watch({ test, help, tick, pick }) {
   const list = rows.filter(s => !show || s.k === show).sort((a, b) => (b.k === 'lost') - (a.k === 'lost'));
   return <>{head}<Tabs items={[['', `All ${rows.length}`], ...Object.keys(NAMES).map(k => [k, `${NAMES[k]} ${count(k)}`])]} value={show} onChange={setShow} />
     <section className="card">{list.length ? <Table head={['Student', 'Register number', 'Status', 'Answered', 'Time left', 'Left the window', 'Action']} rows={list.map(s => ({
-      key: s.id, cells: [s.name, s.roll, <span className={`pill ${s.k === 'writing' ? 'g1' : s.k === 'lost' ? 'g2' : ''}`}>{NAMES[s.k]}</span>, s.attempt ? `${s.answered} of ${d.n}` : '–', s.attempt && !s.submitted ? tm(Math.max(0, (s.ends - d.now) / 1000)) : '–', s.attempt ? s.away ? many(s.away, 'time') : 'No' : '–', <button type="button" className="link" onClick={() => help({ s, attempt: s.attempt, done: !!s.submitted })}>Help</button>]
+      key: s.id, cells: [s.name, s.roll, <span className={`pill ${s.k === 'writing' ? 'g1' : s.k === 'lost' ? 'g2' : ''}`}>{NAMES[s.k]}</span>, s.attempt ? `${s.answered} of ${d.n}` : '–', s.attempt && !s.submitted ? tm(Math.max(0, (s.ends - d.now) / 1000)) : '–', s.attempt ? s.away ? s.auto === 2 ? <b className="bad">{many(s.away, 'time')}, test ended</b> : many(s.away, 'time') : 'No' : '–', <button type="button" className="link" onClick={() => help({ s, attempt: s.attempt, done: !!s.submitted })}>Help</button>]
     }))} /> : <p className="m">No students here.</p>}</section></>;
 }
