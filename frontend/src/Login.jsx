@@ -3,6 +3,7 @@ import { api } from './api.js';
 import logo from './logo.png';
 import { useRoute } from './route.js';
 import { Plain } from './Layout.jsx';
+import Password from './Password.jsx';
 
 export default function Login({ onDone }) {
   const admin = useRoute().startsWith('admin'), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
@@ -16,7 +17,7 @@ export default function Login({ onDone }) {
       <div><form key={String(admin)} onSubmit={sign} style={{ display: 'grid', gap: 16 }}>
         <h2>{admin ? 'Admin login' : 'Student login'}</h2>
         <label>{admin ? 'Admin ID' : 'Register number'}<input name="username" autoComplete={admin ? 'username' : 'off'} autoCapitalize="characters" required /></label>
-        <label>Password<input name="password" type="password" autoComplete={admin ? 'current-password' : 'off'} required /></label>
+        <Password label="Password" name="password" autoComplete={admin ? 'current-password' : 'off'} />
         <p className="bad" role="alert">{err}</p><button className="b p" disabled={busy}>Sign in</button>
       </form></div>
     </section>
