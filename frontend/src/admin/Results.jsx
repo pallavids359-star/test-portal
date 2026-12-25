@@ -2,9 +2,11 @@
 import { useEffect, useState } from 'react';
 import { api, fail } from '../api.js';
 import { go } from '../route.js';
-import { Bars, Btn, Card, Marks, PageHead, Pct, RowTable, day, many, mn, tm, when } from '../ui.jsx';
+import { Bars, Btn, Card, Marks, PageHead, Pct, RowTable, day, many, mn, savePdf, tm, when } from '../ui.jsx';
 import { Score, byAccuracy, chapters, marksOf, subjects } from '../results.js';
 import { short } from '../TestsReport.jsx';
+import logo from '../logo.png';
+import { COLLEGE, SITE } from '../site.js';
 import Podium from './Podium.jsx';
 import ShowResults from './ShowResults.jsx';
 
@@ -30,14 +32,16 @@ export default function Results({ test, data, refresh }) {
   const part = (s, k) => Score.sum(s.at, questions, marksOf(test), q => q.subject === k);
   rows.forEach(s => chapters(s.at, questions, test).forEach(c => { const y = total[c.su + '\n' + c.ch] ??= { ch: c.ch, su: c.su, c: 0, a: 0 }; y.c += c.c; y.a += c.a; }));
   const weak = Object.values(total).filter(c => c.a).map(c => ({ ...c, acc: c.c / c.a * 100 })).sort(byAccuracy).slice(0, 5);
-  return <>{back}<PageHead title={test.name} text={`${when(test.opens)}, ${test.minutes} minutes, ${max} marks`}><a className="b p" href={`/api/a/tests/${test.id}/results.xlsx`}>Download Excel</a></PageHead>
+  return <div className="sheet"><div className="noprint">{back}</div><header className="phead"><img src={logo} alt="" /><div><b>{COLLEGE}</b><small>{SITE}</small></div><span>Result</span></header>
+    <PageHead title={test.name} text={`${when(test.opens)}, ${test.minutes} minutes, ${max} marks`}><a className="b p" href={`/api/a/tests/${test.id}/results.xlsx`}>Download Excel</a><Btn kind="p" run={() => savePdf(test.name + ' result')}>Download PDF</Btn></PageHead>
     <Podium rows={rows} test={test} />
     <div className="stats">{[['Wrote the test', rows.length], ['Did not write', absent.length], ['Average marks', <>{mn(average(rows).toFixed(0))}<i>/{max}</i></>], ['Highest marks', <>{mn(rows[0].r.m)}<i>/{max}</i></>]].map(([l, n]) => <section className="card" key={l}><p className="m">{l}</p><div className="n">{n}</div></section>)}</div>
-    <section className="card"><div className="row sp" style={{ marginBottom: 10 }}><div><h2>All students</h2><small>Select a student to see their full report.</small></div><ShowResults test={test} refresh={refresh} /></div>
+    <section className="card"><div className="row sp" style={{ marginBottom: 10 }}><div><h2>All students</h2><small className="noprint">Select a student to see their full report.</small></div><span className="noprint"><ShowResults test={test} refresh={refresh} /></span></div>
       <RowTable head={['Rank', 'Student', 'Register number', ...subs.map(short), 'Marks', '%', 'Correct', 'Wrong', 'Blank', 'Time used']} rows={rows.map(s => ({
         key: s.id, at: 1, open: () => go(`admin/results/${test.id}/${s.id}`),
         cells: [<span className={'rk r' + s.rank}>{s.rank}</span>, <b>{s.name}</b>, <span className="soft">{s.roll}</span>, ...subs.map(k => { const x = part(s, k); return <Marks m={x.m} max={x.N * test.mc} />; }), <b><Marks m={s.r.m} max={max} /></b>, <Pct v={s.r.m / max * 100} />, <span className="cg">{s.r.c}</span>, <span className="cr">{s.r.w}</span>, <span className="cb">{s.r.s + s.r.n}</span>, tm(s.r.t)]
       }))} />
-      {absent.length > 0 && <details style={{ marginTop: 10 }}><summary>{many(absent.length, 'student')} did not write this test</summary><p className="m">{absent.map(s => `${s.name} (${s.roll})`).join(', ')}</p></details>}</section>
-    <Card title="Weakest chapters of the class"><Bars empty="No answers yet." rows={weak.map(c => ({ name: c.ch, note: c.su, width: c.acc, value: c.acc.toFixed(0) + '%' }))} /></Card></>;
+      {absent.length > 0 && <p className="m ponly">Did not write: {absent.map(s => `${s.name} (${s.roll})`).join(', ')}</p>}
+      {absent.length > 0 && <details className="noprint" style={{ marginTop: 10 }}><summary>{many(absent.length, 'student')} did not write this test</summary><p className="m">{absent.map(s => `${s.name} (${s.roll})`).join(', ')}</p></details>}</section>
+    <Card title="Weakest chapters of the class"><Bars empty="No answers yet." rows={weak.map(c => ({ name: c.ch, note: c.su, width: c.acc, value: c.acc.toFixed(0) + '%' }))} /></Card></div>;
 }

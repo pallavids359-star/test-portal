@@ -58,6 +58,8 @@ export const PageHead = ({ title, text, children }) => <div className="head"><di
 export const Upload = ({ label, name, kind = 'p', accept, multiple, onFiles }) => <span className={`b ${kind} file`}>{label}<input type="file" aria-label={name || label} accept={accept} multiple={multiple} onChange={e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) onFiles(f); }} /></span>;
 export const ErrorBox = ({ error }) => error && <div className="card err" role="alert"><b>{error.message}</b>{error.rows && <ul>{error.rows.map(x => <li key={x}>{x}</li>)}</ul>}</div>;
 
+// Opens the print window with a good file name. There, choose "Save as PDF".
+export const savePdf = name => { const t = document.title; document.title = name.replace(/[^\p{L}\p{N} ._-]/gu, ''); addEventListener('afterprint', () => { document.title = t; }, { once: true }); print(); };
 export const day = t => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 export const Marks = ({ m, max }) => <span className="nw">{mn(m)}/{max}</span>;
 export const Pct = ({ v }) => <span className={'pc ' + (v >= 70 ? 'hi' : v >= 40 ? 'mid' : 'lo')}>{mn(v.toFixed(0))}%</span>;

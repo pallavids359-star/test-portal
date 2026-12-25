@@ -1,6 +1,6 @@
 // The result and analytics page. Both portals use it.
 import { useEffect, useRef, useState } from 'react';
-import { Bars, Btn, Card, Table, Tabs, details, many, mn, pct, tm, when } from './ui.jsx';
+import { Bars, Btn, Card, Table, Tabs, details, many, mn, pct, savePdf, tm, when } from './ui.jsx';
 import { COLORS, KINDS, NAMES, Score, byAccuracy, chapters, marksOf, subjects } from './results.js';
 import { QuestionBody } from './QuestionView.jsx';
 import Scorecard from './Scorecard.jsx';
@@ -39,7 +39,7 @@ export default function Report({ result, back, admin }) {
   const levels = ['Easy', 'Medium', 'Hard'].filter(d => qs.some(q => q.difficulty === d));
   const workOn = sub => { const w = chapters(at, qs, test, sub).filter(c => c.a > 1).sort(byAccuracy)[0]; return !w ? 'Not enough attempts' : w.acc === 100 ? 'None, all correct' : `${w.ch} (${w.c} of ${w.a} right)`; };
   const cards = [['Accuracy', pct(r.acc), `${r.c} right of ${r.a} answered`], ['Time used', tm(r.t), `${tm(opened ? r.t / opened : 0)} per opened question`], ['Lost to wrong answers', mn(-r.w * test.mw), many(r.w, 'wrong answer')], ['Marked for review', at.rev.filter(Boolean).length, `${at.rev.filter((x, i) => x && Score.has(at.ans[i])).length} of them answered`]];
-  const download = () => { const t = document.title; document.title = `${s.name} ${s.roll} scorecard`.replace(/[^\w .-]/g, ''); addEventListener('afterprint', () => { document.title = t; }, { once: true }); print(); };
+  const download = () => savePdf(`${s.name} ${s.roll} scorecard`);
   return <><div className="wrap noprint">
     <div className="row sp noprint"><Btn run={back}>← Back</Btn><Btn kind="p" run={download}>Download PDF</Btn></div>
     <section className="hero"><div style={{ display: 'grid', gap: 10 }}><p>{details(s.name, s.roll, s.cls && 'Class ' + s.cls, s.batch, s.section && 'section ' + s.section)}</p><h1>{test.name}</h1><p>Taken {when(at.started)}. {at.auto ? 'Submitted automatically when time ran out.' : 'Submitted by the student.'}{admin && at.away > 0 && ` Left the test window ${many(at.away, 'time')}.`}</p><div className="n"><b>{mn(r.m)}</b> / {max} marks</div><p>College rank {rank} of {of}, percentile {pc.toFixed(2)}{result.running && '. This can change while others are writing'}</p></div>
