@@ -57,3 +57,9 @@ export const Card = ({ title, children, className = '' }) => <section className=
 export const PageHead = ({ title, text, children }) => <div className="head"><div><h1>{title}</h1>{text && <p>{text}</p>}</div>{children && <div className="row">{children}</div>}</div>;
 export const Upload = ({ label, name, kind = 'p', accept, multiple, onFiles }) => <span className={`b ${kind} file`}>{label}<input type="file" aria-label={name || label} accept={accept} multiple={multiple} onChange={e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) onFiles(f); }} /></span>;
 export const ErrorBox = ({ error }) => error && <div className="card err" role="alert"><b>{error.message}</b>{error.rows && <ul>{error.rows.map(x => <li key={x}>{x}</li>)}</ul>}</div>;
+
+export const day = t => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+export const Marks = ({ m, max }) => <span className="nw">{mn(m)}/{max}</span>;
+export const Pct = ({ v }) => <span className={'pc ' + (v >= 70 ? 'hi' : v >= 40 ? 'mid' : 'lo')}>{mn(v.toFixed(0))}%</span>;
+// A wide table where the whole row can be selected. On a phone it scrolls sideways and the first column stays in view.
+export const RowTable = ({ head, rows }) => <div className="rt"><table><thead><tr>{head.map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map(r => <tr key={r.key} className={r.open ? 'go1' : ''} onClick={r.open || undefined}>{r.cells.map((c, i) => <td key={i}>{i === (r.at ?? 0) && r.open ? <button type="button" className="rowb" onClick={e => { e.stopPropagation(); r.open(); }}>{c}</button> : c}</td>)}</tr>)}</tbody></table></div>;

@@ -3,9 +3,13 @@ import { api } from '../api.js';
 const has = a => a !== null && a !== '';
 const KEY = id => 'cbt-unsent-' + id;
 
+// The test runs in full screen where the browser allows it. iPhones do not, and there the test works without it.
+export const openFull = async () => { try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { /* not allowed here */ } };
+export const closeFull = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); };
+
 export class TestEngine {
   constructor(d, { onOver, onKicked }) {
-    Object.assign(this, { id: d.attempt, test: d.test, questions: d.questions, offset: d.now - Date.now(), ends: d.ends, cur: 0, online: true, over: false, dirty: new Set(), last: performance.now(), clears: 0, listeners: new Set(), onOver, onKicked, beat: 0, late: 0 });
+    Object.assign(this, { id: d.attempt, test: d.test, questions: d.questions, offset: d.now - Date.now(), ends: d.ends, cur: 0, online: true, over: false, dirty: new Set(), last: performance.now(), clears: 0, listeners: new Set(), onOver, onKicked, beat: 0, late: 0, away: d.away || 0, unsent: 0, out: false });
     this.map = new Map(d.questions.map(q => [q.id, { a: null, t: 0, seen: 0, rev: 0 }]));
     const saved = new Map(d.answers.map(x => [x.q, x.at]));
     d.answers.forEach(x => this.map.set(x.q, { a: x.a, t: x.t, seen: x.seen, rev: x.rev }));
@@ -18,12 +22,19 @@ export class TestEngine {
       else if (++this.beat >= every) { this.beat = 0; this.dirty.add(this.q.id); this.flush(true); }
       this.emit();
     }, 1000);
-    this.onHide = () => { if (document.hidden) this.flush(true, 1); };
+    // Leaving the test: another tab, another window, or closing full screen. Each time is counted once, and the questions stay hidden until the student comes back.
+    this.full = !!document.fullscreenElement;
+    this.onHide = () => { if (document.hidden) this.leave(); };
+    this.onBlur = () => this.leave();
+    this.onFull = () => { if (document.fullscreenElement) this.full = true; else if (this.full) this.leave(); };
+    addEventListener('blur', this.onBlur); document.addEventListener('fullscreenchange', this.onFull);
     this.onLeave = e => { if (this.dirty.size && !this.online) e.preventDefault(); };
     document.addEventListener('visibilitychange', this.onHide); addEventListener('beforeunload', this.onLeave);
     const first = this.questions.findIndex(q => !this.map.get(q.id).seen); this.go(first < 0 ? 0 : first);
   }
-  stop() { this.over = true; clearInterval(this.timer); clearTimeout(this.soon); clearTimeout(this.retry); document.removeEventListener('visibilitychange', this.onHide); removeEventListener('beforeunload', this.onLeave); }
+  stop() { this.over = true; clearInterval(this.timer); clearTimeout(this.soon); clearTimeout(this.retry); document.removeEventListener('visibilitychange', this.onHide); removeEventListener('beforeunload', this.onLeave); removeEventListener('blur', this.onBlur); document.removeEventListener('fullscreenchange', this.onFull); closeFull(); }
+  leave() { if (this.out || this.over) return; this.out = true; this.away++; this.unsent++; this.flush(true); this.emit(); }
+  async back() { await openFull(); this.full = !!document.fullscreenElement; this.out = false; this.emit(); }
   subscribe(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
   emit() { this.listeners.forEach(f => f()); }
   get q() { return this.questions[this.cur]; }
@@ -42,13 +53,13 @@ export class TestEngine {
   answer(a) { this.item.a = a; this.touch(this.q.id); }
   clear() { this.clears++; this.answer(null); }
   mark() { this.item.rev = this.item.rev ? 0 : 1; this.touch(this.q.id); if (this.item.rev) this.next(); }
-  flush(always, away) {
+  flush(always) {
     if (this.over) return Promise.resolve();
     if (this.busy) { this.again = true; return this.busy; }
-    if (!this.dirty.size && !always) return Promise.resolve();
-    const ids = [...this.dirty], items = ids.map(q => ({ q, ...this.map.get(q) })), snap = q => JSON.stringify([this.map.get(q).a, this.map.get(q).rev]), before = ids.map(snap);
+    if (!this.dirty.size && !always && !this.unsent) return Promise.resolve();
+    const ids = [...this.dirty], items = ids.map(q => ({ q, ...this.map.get(q) })), snap = q => JSON.stringify([this.map.get(q).a, this.map.get(q).rev]), before = ids.map(snap), away = this.unsent;
     return this.busy = api('/s/save', { attempt: this.id, items, away }).then(r => {
-      this.online = true; ids.forEach((q, i) => { if (before[i] === snap(q)) this.dirty.delete(q); });
+      this.online = true; this.unsent -= away; ids.forEach((q, i) => { if (before[i] === snap(q)) this.dirty.delete(q); });
       if (!this.dirty.size) this.forget();
       if (r.over) return this.finish();
       this.ends = r.ends; this.offset = r.now - Date.now();

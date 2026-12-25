@@ -14,6 +14,7 @@ export default function Test({ engine: e }) {
   const [, redraw] = useReducer(x => x + 1, 0), [ask, setAsk] = useState(false);
   useEffect(() => e.subscribe(redraw), [e]);
   const q = e.q, x = e.item, left = e.left(), count = c => e.questions.filter(y => e.status(y) === c).length;
+  if (e.out) return <div className="wrap"><section className="card stop" role="alert"><div className="n">!</div><h1>You left the test</h1><p>Switching to another tab or window is not allowed. This was counted and the invigilator can see it.</p><p><b>{e.away === 1 ? 'You have left 1 time.' : `You have left ${e.away} times.`}</b> The time is still running: {clock(left)}</p><Btn kind="p" run={() => e.back()}>Go back to the test</Btn></section></div>;
   return <div className="wrap">
     <div className="card row sp"><Tabs items={subjects(e.questions).map(s => [s, s])} value={q.subject} onChange={s => e.go(e.questions.findIndex(y => y.subject === s))} />
       <div className="row"><span id="net" role="status" className={e.online ? 'm' : 'bad'}>{!e.online ? 'Not connected. Keep writing, answers are kept on this computer.' : e.dirty.size ? 'Saving…' : 'Saved'}</span><span><small>Time left</small> <span className={left < 300 ? 'n bad' : 'n'} style={{ fontSize: 24, fontVariantNumeric: 'tabular-nums' }}>{clock(left)}</span></span></div></div>

@@ -115,7 +115,16 @@ function ranked(t) {
   return v;
 }
 
-const scoreOf = (t, sid) => { const v = ranked(t), s = v.rows.find(x => x.at.student === sid); return s ? { m: s.r.m, max: v.qs.length * t.mc, rank: s.rank, of: v.rows.length, acc: s.r.acc } : null; };
+// One line of a student's report: marks in total and by subject. With "deep" it also has every chapter.
+function scoreOf(t, sid, deep) {
+  const v = ranked(t), s = v.rows.find(x => x.at.student === sid); if (!s) return null;
+  const mk = { c: t.mc, w: t.mw }, part = f => Score.sum(s.at, v.qs, mk, f), subs = [...new Set(v.qs.map(q => q.subject))];
+  return {
+    m: s.r.m, max: v.qs.length * t.mc, rank: s.rank, of: v.rows.length, acc: s.r.acc, c: s.r.c, w: s.r.w, b: s.r.s + s.r.n, t: s.r.t,
+    subs: subs.map(k => { const x = part(q => q.subject === k); return { name: k, m: x.m, max: x.N * t.mc }; }),
+    chapters: deep ? [...new Set(v.qs.map(q => q.subject + '\n' + q.chapter))].map(k => { const [su, ch] = k.split('\n'), x = part(q => q.subject === su && q.chapter === ch); return { su, ch, c: x.c, a: x.a, n: x.N }; }) : undefined
+  };
+}
 
 /* ---------- student ---------- */
 const GRACE = 10e3; // answers already on their way when time ends are still accepted
@@ -149,7 +158,7 @@ app.post('/api/s/start', student, (q, r) => {
     qs.sort((x, y) => subs.indexOf(x.subject) - subs.indexOf(y.subject) || x.type.localeCompare(y.type) || (w.get(x.id) < w.get(y.id) ? -1 : 1));
   }
   // The key, solution, chapter and concept are never sent during the test.
-  r.json({ attempt: a.id, ends: a.ends, now: Date.now(), test: { id: t.id, name: t.name, mc: t.mc, mw: t.mw }, questions: qs.map(x => ({ id: x.id, subject: x.subject, type: x.type, text: x.text, options: x.options, image: x.image, oimages: x.oimages })), answers: all('SELECT q_id q, ans a, secs t, seen, rev, at FROM answers WHERE attempt_id=?', a.id) });
+  r.json({ attempt: a.id, away: a.away, ends: a.ends, now: Date.now(), test: { id: t.id, name: t.name, mc: t.mc, mw: t.mw }, questions: qs.map(x => ({ id: x.id, subject: x.subject, type: x.type, text: x.text, options: x.options, image: x.image, oimages: x.oimages })), answers: all('SELECT q_id q, ans a, secs t, seen, rev, at FROM answers WHERE attempt_id=?', a.id) });
 });
 const upsert = 'INSERT INTO answers VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET ans=excluded.ans, secs=max(secs,excluded.secs), seen=max(seen,excluded.seen), rev=excluded.rev, at=excluded.at';
 app.post('/api/s/save', student, (q, r) => {
@@ -165,7 +174,7 @@ app.post('/api/s/save', student, (q, r) => {
       run(upsert, a.id, x.q, v, Math.max(0, Math.min(max, Math.round(Number(x.t) || 0))), x.seen ? 1 : 0, x.rev ? 1 : 0, now);
     }
   });
-  if (q.body.away) run('UPDATE attempts SET away=away+1 WHERE id=?', a.id);
+  const away = Math.min(20, Math.max(0, Math.trunc(Number(q.body.away)) || 0)); if (away) run('UPDATE attempts SET away=away+? WHERE id=?', away, a.id);
   r.json({ ends: a.ends, now });
 });
 app.post('/api/s/submit', student, (q, r) => { const a = mine(q); if (!a.submitted) finish(a, Date.now() > a.ends - 2000); r.json({ ok: 1 }); });
@@ -235,9 +244,13 @@ app.post('/api/a/unlock', admin, (q, r) => { const s = one('SELECT * FROM studen
 app.get('/api/a/students', admin, (q, r) => r.json(all('SELECT id,roll,name,cls,batch,section, pw IS NOT NULL haspw, last, off, EXISTS(SELECT 1 FROM attempts WHERE student_id=students.id) wrote, (SELECT count(*) FROM attempts WHERE student_id=students.id AND submitted IS NOT NULL) tests FROM students ORDER BY roll')));
 app.get('/api/a/students/:id', admin, (q, r) => { // one student with every test they started
   const s = one('SELECT id,roll,name,cls,batch,section, pw IS NOT NULL haspw, last, off FROM students WHERE id=?', id(q.params.id)); if (!s) throw new Fail(404, 'Student not found.');
-  const tests = all('SELECT t.*, a.id attempt, a.started, a.submitted FROM attempts a JOIN tests t ON t.id=a.test_id WHERE a.student_id=? ORDER BY a.started DESC', s.id).map(t => ({ id: t.id, name: t.name, attempt: t.attempt, started: t.started, submitted: t.submitted, score: t.submitted ? scoreOf(t, s.id) : null }));
+  const tests = all('SELECT t.*, a.id attempt, a.started, a.submitted FROM attempts a JOIN tests t ON t.id=a.test_id WHERE a.student_id=? ORDER BY a.started DESC', s.id).map(t => ({ id: t.id, name: t.name, attempt: t.attempt, started: t.started, opens: t.opens, submitted: t.submitted, score: t.submitted ? scoreOf(t, s.id, true) : null }));
   r.json({ ...s, wrote: tests.length > 0, tests });
 });
+app.get('/api/a/results', admin, (q, r) => r.json(all('SELECT t.*, (SELECT count(*) FROM attempts WHERE test_id=t.id AND submitted IS NULL) writing FROM tests t WHERE EXISTS(SELECT 1 FROM attempts WHERE test_id=t.id) ORDER BY t.opens DESC, t.id DESC').map(t => { // every test that was conducted
+  const v = ranked(t), n = v.rows.length, top = v.rows[0];
+  return { id: t.id, name: t.name, opens: t.opens, minutes: t.minutes, n: v.qs.length, max: v.qs.length * t.mc, wrote: n, writing: t.writing, avg: n ? v.rows.reduce((a, x) => a + x.r.m, 0) / n : null, top: top ? { m: top.r.m, name: one('SELECT name FROM students WHERE id=?', top.at.student).name } : null };
+})));
 app.post('/api/a/students/:id/suspend', admin, (q, r) => {
   const s = one('SELECT id,roll FROM students WHERE id=?', id(q.params.id)), on = q.body?.on ? 1 : 0; if (!s) throw new Fail(404, 'Student not found.');
   run('UPDATE students SET off=? WHERE id=?', on, s.id); if (on) run('DELETE FROM sessions WHERE student_id=?', s.id); log(`Login ${on ? 'suspended' : 'allowed again'}: ${s.roll}`); r.json({ ok: 1 });
@@ -338,9 +351,9 @@ app.put('/api/a/questions/:id/key', admin, (q, r) => {
 });
 app.get('/api/a/tests/:id/results.xlsx', admin, async (q, r) => {
   const t = testOf(q.params.id), v = ranked(t), st = new Map(all('SELECT * FROM students ORDER BY roll').map(s => [s.id, s])), subs = [...new Set(v.qs.map(x => x.subject))], mk = { c: t.mc, w: t.mw };
-  const rows = v.rows.map(x => { const s = st.get(x.at.student); st.delete(x.at.student); return [x.rank, s.roll, s.name, s.cls, s.batch, s.section, x.r.m, ...subs.map(k => Score.sum(x.at, v.qs, mk, z => z.subject === k).m), x.r.c, x.r.w, x.r.s + x.r.n, x.r.acc == null ? '' : +x.r.acc.toFixed(2), +x.pc.toFixed(2)]; });
+  const rows = v.rows.map(x => { const s = st.get(x.at.student); st.delete(x.at.student); return [x.rank, s.roll, s.name, s.cls, s.batch, s.section, x.r.m, ...subs.map(k => Score.sum(x.at, v.qs, mk, z => z.subject === k).m), +(x.r.m / (v.qs.length * t.mc) * 100).toFixed(2), x.r.c, x.r.w, x.r.s + x.r.n, Math.round(x.r.t / 60), x.r.acc == null ? '' : +x.r.acc.toFixed(2), +x.pc.toFixed(2)]; });
   for (const s of st.values()) rows.push(['', s.roll, s.name, s.cls, s.batch, s.section, 'No result']);
-  xlsx(r, 'results.xlsx', await X.book('Results', ['Rank', 'Register number', 'Name', 'Class', 'Program', 'Section', 'Marks', ...subs, 'Correct', 'Wrong', 'Not answered', 'Accuracy %', 'Percentile'], rows, [8, 14, 28]));
+  xlsx(r, 'results.xlsx', await X.book('Results', ['Rank', 'Register number', 'Name', 'Class', 'Program', 'Section', 'Marks', ...subs, 'Percentage', 'Correct', 'Wrong', 'Blank', 'Time used (minutes)', 'Accuracy %', 'Percentile'], rows, [8, 14, 28]));
 });
 app.post('/api/a/password', admin, async (q, r) => {
   const n = str(q.body?.next); if (n.length < 10) throw new Fail(400, 'Use at least 10 characters.');

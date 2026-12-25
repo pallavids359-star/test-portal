@@ -38,11 +38,11 @@ function TestCard({ t, k, act }) {
     <div className="row">
       {k === 'ready' && <Btn kind="gd" run={() => act.publish(t)}>Publish</Btn>}
       {k === 'open' && <Btn kind="p" run={() => act.open(t, 'live')}>Live view</Btn>}
-      {k === 'done' && <Btn kind="p" run={() => act.open(t, 'results')}>Leaderboard</Btn>}
+      {k === 'done' && <Btn kind="p" run={() => go('admin/results/' + t.id)}>Leaderboard</Btn>}
       {k === 'need' ? <Btn kind="p" run={() => act.open(t, 'questions')}>Add questions</Btn> : <Btn kind={k === 'open' || k === 'done' ? '' : 'p'} run={() => act.open(t, 'questions/check')}>Check questions</Btn>}
       {!t.tries && <Btn run={() => act.edit(t)}>Edit date & time</Btn>}
       {k === 'need' && t.n > 0 && <Btn run={() => act.publish(t)}>Publish</Btn>}
-      {k === 'open' && t.done > 0 && <Btn run={() => act.open(t, 'results')}>Leaderboard</Btn>}
+      {k === 'open' && t.done > 0 && <Btn run={() => go('admin/results/' + t.id)}>Leaderboard</Btn>}
       {k === 'next' && <button type="button" className="link" onClick={() => act.back(t)}>Unpublish</button>}
     </div></section>;
 }

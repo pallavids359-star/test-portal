@@ -12,14 +12,13 @@ const ICONS = {
 const Icon = ({ name }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>;
 
 export default function Layout({ menu, current, home, user, signOut, children }) {
-  return <div className="shell">
-    <aside className="side noprint">
-      <a className="brand" href={home}><Mark /><span><b>{SITE}</b></span></a>
-      <nav className="menu" aria-label="Main menu">{menu.map(([group, links]) => <div key={links[0][0]}>{group && <p>{group}</p>}{links.map(([path, name, icon]) => <a key={path} href={'#' + path} aria-current={path === current ? 'page' : undefined}><Icon name={icon} />{name}</a>)}</div>)}</nav>
-      <div className="me"><i>{user.name.split(/\s+/).slice(0, 2).map(x => [...x][0]).join('')}</i><span title={user.name}><b>{user.name}</b><small>{user.note}</small></span><Btn run={signOut}>Log out</Btn></div>
-    </aside>
-    <main>{children}</main>
-  </div>;
+  return <>
+    <header className="bar noprint"><a className="brand" href={home}><Mark /><span><b>{COLLEGE}</b><small>{SITE}</small></span></a>
+      <div className="me"><i>{user.name.split(/\s+/).slice(0, 2).map(x => [...x][0]).join('')}</i><span title={user.name}><b>{user.name}</b><small>{user.note}</small></span></div>
+      <Btn className="out" run={signOut} aria-label="Log out" title="Log out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M4 12h11M11 8l4 4-4 4" /></svg><span>Log out</span></Btn></header>
+    <div className="shell"><nav className="rail noprint" aria-label="Main menu">{menu.flatMap(([, links]) => links).map(([path, name, icon]) => <a key={path} href={'#' + path} aria-current={path === current ? 'page' : undefined}><i><Icon name={icon} /></i>{name}</a>)}</nav>
+      <main>{children}</main></div>
+  </>;
 }
 export function Plain({ menu = [], current, home = '#', user, children }) {
   return <>

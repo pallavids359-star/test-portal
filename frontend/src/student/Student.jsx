@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, fail, toast } from '../api.js';
 import { go, useRoute } from '../route.js';
-import { Btn, Modal, PageHead, Table, details, mn, pct, when } from '../ui.jsx';
+import { Btn, Modal, PageHead, Table, details, mn, when } from '../ui.jsx';
 import Layout, { Plain } from '../Layout.jsx';
 import Report from '../Report.jsx';
+import TestsReport from '../TestsReport.jsx';
 import Test from './Test.jsx';
-import { TestEngine } from './engine.js';
+import { TestEngine, closeFull, openFull } from './engine.js';
 
 const MENU = [['', [['overview', 'Overview', 'home'], ['cbt', 'CBT Test', 'clock'], ['result', 'Result', 'cup']]]];
 
@@ -34,13 +35,13 @@ function Tests({ home, start, refresh }) {
 function Results({ home }) {
   const list = home.tests.filter(t => t.taken);
   return <div className="wrap"><PageHead title="Result" text="Open a test to see your marks, weak chapters and solutions." />
-    {list.length ? <section className="card"><Table head={['Test', 'Written on', 'Marks', 'Accuracy', 'Rank', 'Details']} rows={list.map(t => ({ key: t.id, cells: [<b>{t.name}</b>, when(t.taken), ...(t.score ? [<b>{mn(t.score.m)} / {t.score.max}</b>, pct(t.score.acc), `${t.score.rank} of ${t.score.of}`, <button type="button" className="link" onClick={() => go('result/' + t.id)}>See full result</button>] : ['–', '–', '–', 'Not published yet'])] }))} /></section>
+    {list.length ? <section className="card"><TestsReport tests={list.map(t => ({ ...t, waiting: 'Not published yet' }))} open={t => go('result/' + t.id)} /></section>
       : <section className="card"><h2>No results yet</h2><p className="m">Your result appears here after you write a test and the college publishes it.</p></section>}</div>;
 }
 function Instructions({ t, me, start }) {
   return <div className="wrap"><section className="hero"><div><p>{me.name}, {me.roll}</p><h1>{t.name}</h1><p>{t.minutes} minutes, {t.n * t.mc} marks</p></div><Btn kind="p" run={start}>Start test</Btn></section>
     <div className="g" style={{ '--w': '300px' }}><section className="card"><h2>Paper and marking</h2><table><thead><tr><th>Section</th><th>MCQ</th><th>Numerical</th><th>Marks</th></tr></thead><tbody>{t.sections.map(x => <tr key={x.subject}><td>{x.subject}</td><td>{x.mcq}</td><td>{x.num}</td><td>{(x.mcq + x.num) * t.mc}</td></tr>)}</tbody></table><p style={{ marginTop: 12 }}>+{t.mc} for correct, {t.mw ? '−' + t.mw : 'no marks lost'} for wrong, 0 if not answered.</p></section>
-      <section className="card"><h2>Before you start</h2><ul style={{ paddingLeft: 20, marginBottom: 0 }}><li>The test ends at {when(t.closes)} for everyone, even if you start late.</li><li>Every answer is saved as you select it. If this computer stops, sign in again to continue.</li><li>An answer marked for review is still evaluated.</li><li>Do not switch to another window. The invigilator can see it.</li><li>The test submits itself when the time is over.</li></ul></section></div></div>;
+      <section className="card"><h2>Before you start</h2><ul style={{ paddingLeft: 20, marginBottom: 0 }}><li>The test ends at {when(t.closes)} for everyone, even if you start late.</li><li>Every answer is saved as you select it. If this computer stops, sign in again to continue.</li><li>An answer marked for review is still evaluated.</li><li><b>Do not switch to another tab or window.</b> The test opens in full screen. If you leave it, the questions are hidden, the time keeps running, and the invigilator sees how many times you left.</li><li>The test submits itself when the time is over.</li></ul></section></div></div>;
 }
 function Result({ id, me }) {
   const [d, setD] = useState(null); useEffect(() => { let on = true; api('/s/result/' + id).then(x => on && setD(x)).catch(e => { fail(e); go('result'); }); return () => { on = false; }; }, [id]);
@@ -57,7 +58,8 @@ export default function Student({ me, signOut }) {
     const id = setTimeout(() => refresh().catch(() => { }), Math.max(1000, next + 500 + Math.random() * 1500)); return () => clearTimeout(id);
   }, [home, mode, refresh]);
   const start = async id => {
-    const d = await api('/s/start', { test: id }); engine.current?.stop();
+    engine.current?.stop(); const full = openFull(); let d; try { d = await api('/s/start', { test: id }); } catch (e) { await full; closeFull(); throw e; }
+    await full;
     engine.current = new TestEngine(d, { onOver: async () => { // open the result at once, unless the college is holding it back
       let ok = false; try { await api('/s/result/' + id); ok = true; } catch { /* not published yet */ }
       if (ok) { toast('Test submitted. This is your result.'); setMode(''); go('result/' + id); } else setMode('done');

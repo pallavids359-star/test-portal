@@ -5,7 +5,7 @@ import { Score, marksOf } from '../results.js';
 import Layout from '../Layout.jsx';
 import Report from '../Report.jsx';
 import Overview from './Overview.jsx';
-import Results from './Results.jsx';
+import Results, { ResultList } from './Results.jsx';
 import Questions from './Questions.jsx';
 import Students from './Students.jsx';
 import StudentPage from './StudentPage.jsx';
@@ -24,13 +24,13 @@ async function loadTest(id) {
   return d;
 }
 export default function Admin({ signOut }) {
-  const [, page = 'overview', arg, arg2] = useRoute().split('/'), [home, setHome] = useState(null), [testId, setTestId] = useState(null), [data, setData] = useState(null), [tick, setTick] = useState(0), [slips, setSlips] = useState(null), [help, setHelp] = useState(null);
+  const [, page = 'overview', arg, arg2, arg3] = useRoute().split('/'), [home, setHome] = useState(null), [testId, setTestId] = useState(null), [data, setData] = useState(null), [tick, setTick] = useState(0), [slips, setSlips] = useState(null), [help, setHelp] = useState(null);
   const refresh = useCallback(async want => { // reads the tests again and keeps one selected
     const h = await api('/a/home'); setHome(h);
     setTestId(old => { const id = want ?? old; return h.tests.some(t => t.id === id) ? id : (h.tests.find(t => t.tries) || h.tests[0])?.id ?? null; }); setTick(n => n + 1);
   }, []);
   useEffect(() => { refresh().catch(fail); setSlips(null); }, [refresh, page]);
-  const wanted = page === 'students' && arg2 ? +arg2 : null; // a report opened from a student's page
+  const inResults = page === 'results', wanted = page === 'students' && arg2 ? +arg2 : inResults && arg ? +(arg3 || arg) : null; // the test named in the page address
   useEffect(() => { if (wanted) setTestId(wanted); }, [wanted]);
   useEffect(() => {
     if (!testId) { setData(null); return; } let on = true;
@@ -40,10 +40,10 @@ export default function Admin({ signOut }) {
   const frame = body => <Layout menu={MENU} current={'admin/' + page} home="#admin/overview" user={{ name: 'Admin', note: 'Lecturer' }} signOut={signOut}>{body}{help && <Help {...help} onClose={() => setHelp(null)} changed={refresh} />}</Layout>;
   if (!home) return frame(null);
   if (slips) return frame(<Slips list={slips} back={() => { setSlips(null); return refresh(); }} />);
-  const test = home.tests.find(t => t.id === testId), ready = data?.test.id === testId ? data : null, one = arg && (page === 'results' || (wanted && wanted === testId)) && ready?.rows.find(s => s.id === +arg);
-  if (one) return frame(<Report admin back={() => go(page === 'students' ? 'admin/students/' + arg : 'admin/results')} result={{ test: ready.test, questions: ready.questions, at: one.at, student: one, rank: one.rank, pc: one.pc, of: ready.rows.length }} />);
+  const test = home.tests.find(t => t.id === testId), ready = data?.test.id === testId ? data : null, who = page === 'students' ? arg2 && +arg : inResults && arg3 ? +arg2 : null, one = who && wanted === testId && ready?.rows.find(s => s.id === who);
+  if (one) return frame(<Report admin back={() => go(inResults ? `admin/results/${arg}/${arg2}` : 'admin/students/' + arg)} result={{ test: ready.test, questions: ready.questions, at: one.at, student: one, rank: one.rank, pc: one.pc, of: ready.rows.length }} />);
   // Choose the test whose questions or marks are shown.
   const pick = home.tests.length > 0 && <label className="row" style={{ fontWeight: 500 }}>Test <select id="tsel" value={testId ?? ''} onChange={e => setTestId(+e.target.value)} style={{ width: 'auto', maxWidth: 260 }}>{home.tests.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>;
   const props = { home, test, data: ready, refresh, pick, help: setHelp, setSlips, setTestId, loading: testId && !ready };
-  return frame(<div className="wrap">{page === 'questions' ? <Questions key={String(testId) + arg} check={arg === 'check'} {...props} /> : page === 'students' ? arg2 ? <p className="m">Loading…</p> : arg ? <StudentPage key={arg} id={+arg} {...props} tick={tick} /> : <Students {...props} /> : page === 'cbt' ? <Tests {...props} /> : page === 'live' ? <Live {...props} tick={tick} /> : page === 'results' ? <Results {...props} /> : page === 'settings' ? <Settings refresh={refresh} /> : <Overview {...props} />}</div>);
+  return frame(<div className="wrap">{page === 'questions' ? <Questions key={String(testId) + arg} check={arg === 'check'} {...props} /> : page === 'students' ? arg2 ? <p className="m">Loading…</p> : arg ? <StudentPage key={arg} id={+arg} base={'admin/students/' + arg} from={{ path: 'admin/students', name: 'All students' }} {...props} /> : <Students {...props} /> : page === 'cbt' ? <Tests {...props} /> : page === 'live' ? <Live {...props} tick={tick} /> : inResults ? !arg || !home.tests.some(t => t.id === +arg) ? <ResultList home={home} /> : who ? <p className="m">Loading…</p> : arg2 ? <StudentPage key={arg2} id={+arg2} base={`admin/results/${arg}/${arg2}`} from={{ path: 'admin/results/' + arg, name: home.tests.find(t => t.id === +arg).name }} {...props} /> : <Results {...props} test={home.tests.find(t => t.id === +arg)} data={testId === +arg ? ready : null} /> : page === 'settings' ? <Settings refresh={refresh} /> : <Overview {...props} />}</div>);
 }
