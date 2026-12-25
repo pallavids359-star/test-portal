@@ -11,8 +11,8 @@ const length = m => m % 60 ? m > 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : 
 const span = t => t.opens ? `${day(t.opens)}, ${clock(t.opens)} → ${sameDay(t.opens, t.closes) ? '' : day(t.closes) + ', '}${clock(t.closes)}` : 'Date and time not chosen yet';
 const count = (t, s) => t.by.find(x => x.subject.toLowerCase() === s.toLowerCase())?.n || 0;
 const percent = t => Math.round(CORE.reduce((a, s) => a + Math.min(FULL, count(t, s)), 0) / (FULL * CORE.length) * 100);
-const STATE = { open: ['Open now', 'g1'], next: ['Scheduled', 'nv'], ready: ['Ready to publish', 'gd'], need: ['Needs questions', 'g2'], done: ['Closed', ''] };
-const stateOf = (t, now) => (t.active || t.tries) && t.n ? now >= t.closes ? 'done' : now >= t.opens ? 'open' : 'next' : percent(t) === 100 ? 'ready' : 'need';
+export const STATE = { open: ['Open now', 'g1'], next: ['Scheduled', 'nv'], ready: ['Ready to publish', 'gd'], need: ['Needs questions', 'g2'], done: ['Closed', ''] };
+export const stateOf = (t, now) => (t.active || t.tries) && t.n ? now >= t.closes ? 'done' : now >= t.opens ? 'open' : 'next' : percent(t) === 100 ? 'ready' : 'need';
 const PIC = { open: 'M13 3 5 14h6l-1 7 8-11h-6Z', next: 'M4 6h16v14H4ZM4 10h16M8 3v4M16 3v4', need: 'M6 4h12v16l-6-3-6 3Z', done: 'M9 5a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M3 20c0-4 3-5.500 6-5.500s6 1.500 6 5.500M16 5.500a3.500 3.500 0 0 1 0 6.500M17.500 15c2 .5 3.500 2 3.500 5', bin: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5' };
 const Icon = ({ d }) => <svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>;
 
