@@ -183,7 +183,7 @@ app.get('/api/s/result/:test', student, (q, r) => {
   if (!t.published) throw new Fail(403, 'The result is not published yet.');
   const v = ranked(t), s = v.rows.find(x => x.at.student === q.s.student_id);
   if (!s) throw new Fail(404, 'There is no result for you in this test.');
-  r.json({ test: t, questions: v.qs, at: s.at, rank: s.rank, pc: s.pc, of: v.rows.length, running: Date.now() < t.closes });
+  r.json({ cls: v.cls ??= Score.perQuestion(v.rows.map(x => x.at), v.qs), test: t, questions: v.qs, at: s.at, rank: s.rank, pc: s.pc, of: v.rows.length, running: Date.now() < t.closes });
 });
 app.get('/img/:test/:file', (q, r) => {
   const s = session(q), t = id(q.params.test), f = q.params.file;

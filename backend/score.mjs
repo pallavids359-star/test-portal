@@ -44,4 +44,6 @@ function rank(rows) {
   rows.forEach(s => { s.pc = rows.filter(x => x.r.m <= s.r.m).length / rows.length * 100; });
   return rows;
 }
-export { has, isRight, cleanKey, stat, sum, rank };
+// How the whole class did on each question: percent who got it right, and average seconds. "ats" are the submitted attempts.
+const perQuestion = (ats, qs) => qs.map((q, i) => ({ right: ats.length ? ats.filter(a => stat(a, q, i) === 'c').length / ats.length * 100 : 0, avg: ats.length ? ats.reduce((s, a) => s + (a.t[i] || 0), 0) / ats.length : 0 }));
+export { perQuestion, has, isRight, cleanKey, stat, sum, rank };

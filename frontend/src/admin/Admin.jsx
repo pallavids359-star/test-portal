@@ -41,7 +41,7 @@ export default function Admin({ signOut }) {
   if (!home) return frame(null);
   if (slips) return frame(<Slips list={slips} back={() => { setSlips(null); return refresh(); }} />);
   const test = home.tests.find(t => t.id === testId), ready = data?.test.id === testId ? data : null, who = page === 'students' ? arg2 && +arg : inResults && arg3 ? +arg2 : null, one = who && wanted === testId && ready?.rows.find(s => s.id === who);
-  if (one) return frame(<Report admin back={() => go(inResults ? `admin/results/${arg}/${arg2}` : 'admin/students/' + arg)} result={{ test: ready.test, questions: ready.questions, at: one.at, student: one, rank: one.rank, pc: one.pc, of: ready.rows.length }} />);
+  if (one) return frame(<Report admin back={() => go(inResults ? `admin/results/${arg}/${arg2}` : 'admin/students/' + arg)} result={{ test: ready.test, questions: ready.questions, cls: Score.perQuestion(ready.rows.map(s => s.at), ready.questions), at: one.at, student: one, rank: one.rank, pc: one.pc, of: ready.rows.length }} />);
   // Choose the test whose questions or marks are shown.
   const pick = home.tests.length > 0 && <label className="row" style={{ fontWeight: 500 }}>Test <select id="tsel" value={testId ?? ''} onChange={e => setTestId(+e.target.value)} style={{ width: 'auto', maxWidth: 260 }}>{home.tests.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>;
   const props = { home, test, data: ready, refresh, pick, help: setHelp, setSlips, setTestId, loading: testId && !ready };
