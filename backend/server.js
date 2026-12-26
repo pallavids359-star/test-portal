@@ -68,15 +68,17 @@ const cookie = (r, v, age) => r.append('Set-Cookie', `sid=${v}; HttpOnly; SameSi
 const str = (v, n = 200) => { if (typeof v !== 'string' || v.length > n) throw new Fail(400, 'Something in the form is not valid.'); return v.trim(); };
 const id = v => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 1) throw new Fail(400, 'Not found.'); return n; };
 
+// Students sign in with the register number alone, unless the admin turns passwords on in Settings.
+const askPw = () => one("SELECT v FROM settings WHERE k='studentpw'")?.v === '1';
 app.post('/api/login', async (q, r) => {
-  const isAdmin = q.body?.role === 'admin', who = str(q.body?.id, 60).toUpperCase().replace(/\s+/g, ''), pw = str(q.body?.password);
+  const isAdmin = q.body?.role === 'admin', who = str(q.body?.id, 60).toUpperCase().replace(/\s+/g, ''), open = !isAdmin && !askPw(), pw = open ? '' : str(q.body?.password);
   const k = (isAdmin ? 'a:' : 's:') + who, f = fails.get(k);
-  if (f && f.n >= 8 && Date.now() - f.at < 120e3) throw new Fail(429, 'Too many wrong passwords. Wait 2 minutes and try again.');
+  if (f && f.n >= 8 && Date.now() - f.at < 120e3) throw new Fail(429, 'Too many wrong tries. Wait 2 minutes and try again.');
   const s = isAdmin ? (who === 'ADMIN' ? { id: null, pw: one("SELECT v FROM settings WHERE k='admin'").v } : null) : one('SELECT * FROM students WHERE roll=?', who);
-  if (!await check(isAdmin ? pw : pw.toUpperCase(), s?.pw)) {
+  if (open ? !s : !await check(isAdmin ? pw : pw.toUpperCase(), s?.pw)) {
     if (fails.size > 5000) fails.clear();
     fails.set(k, { n: f && Date.now() - f.at < 120e3 ? f.n + 1 : 1, at: Date.now() });
-    throw new Fail(401, `${isAdmin ? 'Admin ID' : 'Register number'} or password is wrong.`);
+    throw new Fail(401, open ? 'This register number is not in the list. Check it and try again.' : `${isAdmin ? 'Admin ID' : 'Register number'} or password is wrong.`);
   }
   fails.delete(k);
   if (!isAdmin) {
@@ -93,7 +95,7 @@ app.post('/api/login', async (q, r) => {
 app.post('/api/logout', (q, r) => { const t = token(q); if (t) run('DELETE FROM sessions WHERE token=?', sha(t)); cookie(r, '', 0); r.json({ ok: 1 }); });
 app.get('/api/me', (q, r) => {
   const s = session(q);
-  if (!s) return r.json({ role: null });
+  if (!s) return r.json({ role: null, askpw: askPw() });
   if (!s.student_id) return r.json({ role: 'admin' });
   r.json({ role: 'student', ...one('SELECT roll,name,cls,batch,section FROM students WHERE id=?', s.student_id) });
 });
@@ -216,7 +218,7 @@ const lanAddress = () => new Promise(done => {
   s.connect(53, '8.8.8.8', () => { const ip = s.address().address; s.close(); end(real.some(x => x.ip === ip) ? ip : best); }); // asks Windows which card it uses; nothing is sent
 });
 app.get('/api/a/home', admin, async (q, r) => r.json({
-  now: Date.now(), today: one('SELECT count(*) n FROM attempts WHERE started>=?', new Date().setHours(0, 0, 0, 0)).n, students: one('SELECT count(*) n FROM students').n, nopw: one('SELECT count(*) n FROM students WHERE pw IS NULL').n,
+  askpw: askPw(), now: Date.now(), today: one('SELECT count(*) n FROM attempts WHERE started>=?', new Date().setHours(0, 0, 0, 0)).n, students: one('SELECT count(*) n FROM students').n, nopw: one('SELECT count(*) n FROM students WHERE pw IS NULL').n,
   tests: all('SELECT t.*, (SELECT count(*) FROM questions WHERE test_id=t.id) n, (SELECT count(*) FROM attempts WHERE test_id=t.id) tries, (SELECT count(*) FROM attempts WHERE test_id=t.id AND submitted IS NOT NULL) done FROM tests t ORDER BY t.opens DESC').map(t => {
     const dir = path.join(IMG, String(t.id)), have = new Set(fs.existsSync(dir) ? fs.readdirSync(dir) : []);
     const want = new Set(all('SELECT image,solimage,oimages FROM questions WHERE test_id=?', t.id).flatMap(x => [x.image, x.solimage, ...JSON.parse(x.oimages)]).filter(Boolean));
@@ -257,6 +259,7 @@ app.get('/api/a/results', admin, (q, r) => r.json(all('SELECT t.*, (SELECT count
   const v = ranked(t), n = v.rows.length, top = v.rows[0];
   return { id: t.id, name: t.name, opens: t.opens, minutes: t.minutes, n: v.qs.length, max: v.qs.length * t.mc, wrote: n, writing: t.writing, avg: n ? v.rows.reduce((a, x) => a + x.r.m, 0) / n : null, top: top ? { m: top.r.m, name: one('SELECT name FROM students WHERE id=?', top.at.student).name } : null };
 })));
+app.post('/api/a/studentpw', admin, (q, r) => { const on = q.body?.on === true; run("INSERT INTO settings VALUES('studentpw',?) ON CONFLICT DO UPDATE SET v=excluded.v", on ? '1' : '0'); log(`Student passwords ${on ? 'on' : 'off'}`); r.json({ ok: 1 }); });
 app.post('/api/a/students/:id/suspend', admin, (q, r) => {
   const s = one('SELECT id,roll FROM students WHERE id=?', id(q.params.id)), on = q.body?.on ? 1 : 0; if (!s) throw new Fail(404, 'Student not found.');
   run('UPDATE students SET off=? WHERE id=?', on, s.id); if (on) run('DELETE FROM sessions WHERE student_id=?', s.id); log(`Login ${on ? 'suspended' : 'allowed again'}: ${s.roll}`); r.json({ ok: 1 });

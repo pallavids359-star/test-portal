@@ -10,5 +10,5 @@ export default function StudentForms({ box, close, refresh, removed }) {
   </>;
 }
 export const allow = async (s, refresh) => { await api(`/a/students/${s.id}/suspend`, { on: false }); toast(`${s.name} can sign in again.`); await refresh(); };
-export const Status = ({ s }) => <span className={'stt' + (s.off ? ' off' : s.haspw ? '' : ' no')}>{s.off ? 'Suspended' : s.haspw ? 'Active' : 'No password'}</span>;
+export const Status = ({ s, askpw }) => <span className={'stt' + (s.off ? ' off' : s.haspw || !askpw ? '' : ' no')}>{s.off ? 'Suspended' : s.haspw || !askpw ? 'Active' : 'No password'}</span>;
 export const initials = n => n.trim().split(/\s+/).slice(0, 2).map(x => [...x][0]).join('');
