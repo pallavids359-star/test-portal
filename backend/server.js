@@ -31,7 +31,13 @@ if (!db.prepare("SELECT 1 FROM settings WHERE k='instant'").get()) db.exec("UPDA
 for (const c of ['last INTEGER', 'off INTEGER NOT NULL DEFAULT 0']) if (!db.prepare('PRAGMA table_info(students)').all().some(x => x.name === c.split(' ')[0])) db.exec('ALTER TABLE students ADD COLUMN ' + c);
 // A test is shown to students only after "Publish". Tests that already had a time stay visible.
 if (!db.prepare('PRAGMA table_info(tests)').all().some(c => c.name === 'active')) db.exec('ALTER TABLE tests ADD COLUMN active INTEGER NOT NULL DEFAULT 0; UPDATE tests SET active=1 WHERE opens>0');
-db.exec('UPDATE tests SET closes=opens+minutes*60000 WHERE opens>0'); // older versions had a separate last entry time
+// own=1: students may start at any time from "opens" to "closes", and each has the full duration from their own start. own=0: everybody writes together.
+// paper=1: a question paper kept after its test was deleted. It can be used for a new test.
+{
+  const cols = db.prepare('PRAGMA table_info(tests)').all().map(c => c.name);
+  if (!cols.includes('own')) db.exec('ALTER TABLE tests ADD COLUMN own INTEGER NOT NULL DEFAULT 0; UPDATE tests SET closes=opens+minutes*60000 WHERE opens>0');
+  if (!cols.includes('paper')) db.exec('ALTER TABLE tests ADD COLUMN paper INTEGER NOT NULL DEFAULT 0');
+}
 const cache = new Map();
 const sql = s => { let p = cache.get(s); if (!p) cache.set(s, p = db.prepare(s)); return p; };
 const one = (s, ...a) => sql(s).get(...a), all = (s, ...a) => sql(s).all(...a), run = (s, ...a) => sql(s).run(...a);
@@ -131,18 +137,21 @@ function scoreOf(t, sid, deep) {
 /* ---------- student ---------- */
 const GRACE = 10e3; // answers already on their way when time ends are still accepted
 const LEAVES = 3; // the test is submitted when a student leaves it this many times
-// auto: 0 = the student submitted, 1 = time was over, 2 = left the test too many times
+// auto: 0 = the student submitted, 1 = time was over, 2 = left the test too many times, 3 = the college stopped the test
 const finish = (a, auto) => { run('UPDATE attempts SET submitted=?, auto=? WHERE id=? AND submitted IS NULL', Math.min(Date.now(), a.ends), Number(auto), a.id); ranks.delete(a.test_id); };
 setInterval(() => { for (const a of all('SELECT * FROM attempts WHERE submitted IS NULL AND ends<?', Date.now() - GRACE)) finish(a, 1); run('DELETE FROM sessions WHERE expires<?', Date.now()); }, 3000).unref();
 const mine = q => { const a = one('SELECT * FROM attempts WHERE id=? AND student_id=?', id(q.body?.attempt), q.s.student_id); if (!a) throw new Fail(404, 'Attempt not found.'); return a; };
 
-// A student whose test ended for leaving it may be let in again, so the answers stay closed until the test is over.
-const held = (auto, t) => auto === 2 && Date.now() < t.closes;
+// When the answers must stay closed for a student who has submitted:
+// - students write at different times: until nobody can start any more and nobody is writing;
+// - the test ended because the student left it: until the test is over, because the student may be let in again.
+const writing = t => one('SELECT count(*) n FROM attempts WHERE test_id=? AND submitted IS NULL AND ends>?', t.id, Date.now()).n;
+const sealed = (auto, t) => t.own ? Date.now() < t.closes || writing(t) > 0 : auto === 2 && Date.now() < t.closes;
 app.get('/api/s/home', student, (q, r) => {
   const now = Date.now();
   r.json({ now, tests: all('SELECT t.*, (SELECT count(*) FROM questions WHERE test_id=t.id) n, a.id aid, a.submitted sub, a.auto, a.ends FROM tests t LEFT JOIN attempts a ON a.test_id=t.id AND a.student_id=? ORDER BY t.opens DESC', q.s.student_id).filter(t => t.n && t.opens && (t.active || t.aid)).map(t => ({
-    id: t.id, score: t.sub && t.published && !held(t.auto, t) ? scoreOf(t, q.s.student_id) : null, taken: t.sub, name: t.name, minutes: t.minutes, opens: t.opens, closes: t.closes, n: t.n, mc: t.mc, mw: t.mw,
-    state: t.aid ? (t.sub ? (t.published && !held(t.auto, t) ? 'result' : 'submitted') : 'running') : now < t.opens ? 'upcoming' : now >= t.closes ? 'closed' : 'open',
+    id: t.id, own: t.own, score: t.sub && t.published && !(t.auto === 2 && sealed(2, t)) ? scoreOf(t, q.s.student_id) : null, taken: t.sub, name: t.name, minutes: t.minutes, opens: t.opens, closes: t.closes, n: t.n, mc: t.mc, mw: t.mw,
+    state: t.aid ? (t.sub ? (t.published && !sealed(t.auto, t) ? 'result' : 'submitted') : 'running') : now < t.opens ? 'upcoming' : now >= t.closes ? 'closed' : 'open',
     sections: all('SELECT subject, sum(type=\'MCQ\') mcq, sum(type=\'NUM\') num FROM questions WHERE test_id=? GROUP BY subject ORDER BY min(pos)', t.id)
   })) });
 });
@@ -154,7 +163,7 @@ app.post('/api/s/start', student, (q, r) => {
     if (!t.opens || now < t.opens) throw new Fail(403, 'This test has not opened yet.');
     if (now >= t.closes) throw new Fail(403, 'This test is over.');
     if (!one('SELECT 1 FROM questions WHERE test_id=?', t.id)) throw new Fail(403, 'This test has no questions yet.');
-    run('INSERT INTO attempts(test_id,student_id,started,ends) VALUES(?,?,?,?)', t.id, sid, now, t.closes);
+    run('INSERT INTO attempts(test_id,student_id,started,ends) VALUES(?,?,?,?)', t.id, sid, now, t.own ? now + t.minutes * 60e3 : t.closes);
     a = one('SELECT * FROM attempts WHERE test_id=? AND student_id=?', t.id, sid);
   }
   if (a.submitted) throw new Fail(409, 'You have already submitted this test.');
@@ -190,14 +199,14 @@ app.get('/api/s/result/:test', student, (q, r) => {
   if (!t.published) throw new Fail(403, 'The result is not published yet.');
   const v = ranked(t), s = v.rows.find(x => x.at.student === q.s.student_id);
   if (!s) throw new Fail(404, 'There is no result for you in this test.');
-  if (held(s.at.auto, t)) throw new Fail(403, 'Your test ended because you left it. The result opens when the test time is over.');
+  if (sealed(s.at.auto, t)) throw new Fail(403, s.at.auto === 2 ? 'Your test ended because you left it. The result opens when the test time is over.' : 'The answers and solutions open after the test closes for everyone.');
   r.json({ cls: v.cls ??= Score.perQuestion(v.rows.map(x => x.at), v.qs), test: t, questions: v.qs, at: s.at, rank: s.rank, pc: s.pc, of: v.rows.length, running: Date.now() < t.closes });
 });
 app.get('/img/:test/:file', (q, r) => {
   const s = session(q), t = id(q.params.test), f = q.params.file;
   if (!s) throw new Fail(401, 'Please sign in again.');
   if (s.student_id) {
-    const a = one('SELECT a.submitted, t.published FROM attempts a JOIN tests t ON t.id=a.test_id WHERE a.test_id=? AND a.student_id=?', t, s.student_id), result = a?.submitted && a.published;
+    const a = one('SELECT a.submitted, a.auto, t.id, t.published, t.own, t.closes FROM attempts a JOIN tests t ON t.id=a.test_id WHERE a.test_id=? AND a.student_id=?', t, s.student_id), result = a?.submitted && a.published && !sealed(a.auto, a);
     const ok = a && (one('SELECT 1 FROM questions WHERE test_id=? AND (image=? OR EXISTS(SELECT 1 FROM json_each(oimages) WHERE value=?))', t, f, f) || (result && one('SELECT 1 FROM questions WHERE test_id=? AND solimage=?', t, f)));
     if (!ok) throw new Fail(404, 'Not found.');
   }
@@ -219,7 +228,7 @@ const lanAddress = () => new Promise(done => {
 });
 app.get('/api/a/home', admin, async (q, r) => r.json({
   askpw: askPw(), now: Date.now(), today: one('SELECT count(*) n FROM attempts WHERE started>=?', new Date().setHours(0, 0, 0, 0)).n, students: one('SELECT count(*) n FROM students').n, nopw: one('SELECT count(*) n FROM students WHERE pw IS NULL').n,
-  tests: all('SELECT t.*, (SELECT count(*) FROM questions WHERE test_id=t.id) n, (SELECT count(*) FROM attempts WHERE test_id=t.id) tries, (SELECT count(*) FROM attempts WHERE test_id=t.id AND submitted IS NOT NULL) done FROM tests t ORDER BY t.opens DESC').map(t => {
+  tests: all('SELECT t.*, (SELECT count(*) FROM questions WHERE test_id=t.id) n, (SELECT count(*) FROM attempts WHERE test_id=t.id) tries, (SELECT count(*) FROM attempts WHERE test_id=t.id AND submitted IS NOT NULL) done, (SELECT count(*) FROM attempts WHERE test_id=t.id AND submitted IS NULL) writing FROM tests t ORDER BY t.opens DESC, t.id DESC').map(t => {
     const dir = path.join(IMG, String(t.id)), have = new Set(fs.existsSync(dir) ? fs.readdirSync(dir) : []);
     const want = new Set(all('SELECT image,solimage,oimages FROM questions WHERE test_id=?', t.id).flatMap(x => [x.image, x.solimage, ...JSON.parse(x.oimages)]).filter(Boolean));
     const by = all("SELECT subject, count(*) n, sum(type='NUM') num FROM questions WHERE test_id=? GROUP BY subject ORDER BY min(pos)", t.id);
@@ -271,21 +280,40 @@ app.put('/api/a/students/:id', admin, (q, r) => { const i = id(q.params.id), s =
 app.delete('/api/a/students/:id', admin, (q, r) => { const s = id(q.params.id); if (one('SELECT 1 FROM attempts WHERE student_id=?', s)) throw new Fail(409, 'This student has written a test, so the record is kept.'); run('DELETE FROM students WHERE id=?', s); log('Student deleted: ' + s); r.json({ ok: 1 }); });
 
 const testBody = b => {
-  const t = { name: str(b?.name, 120), minutes: Number(b?.minutes ?? 180), opens: Number(b?.opens), mc: Number(b?.mc ?? 4), mw: Number(b?.mw ?? 1), shuffle: b?.shuffle ? 1 : 0, published: b?.published === false ? 0 : 1, active: b?.active === true ? 1 : 0 };
-  t.closes = t.opens + t.minutes * 60e3; // the end is always the start plus the duration, and is the same for every student
+  const t = { name: str(b?.name, 120), minutes: Number(b?.minutes ?? 180), opens: Number(b?.opens), mc: Number(b?.mc ?? 4), mw: Number(b?.mw ?? 1), shuffle: b?.shuffle ? 1 : 0, published: b?.published === false ? 0 : 1, active: b?.active === true ? 1 : 0, own: b?.own === true ? 1 : 0 };
+  t.closes = t.own ? Number(b?.closes) : t.opens + t.minutes * 60e3; // written together: the end is the start plus the duration
   if (!t.name) throw new Fail(400, 'Enter a test name.');
-  if (b?.draft) return { ...t, minutes: 180, opens: 0, closes: 0, mc: 4, mw: 1 }; // a question paper without timings yet
+  if (b?.draft) return { ...t, minutes: 180, opens: 0, closes: 0, mc: 4, mw: 1, own: 0 }; // a question paper without timings yet
   if (!(Number.isInteger(t.minutes) && t.minutes >= 1 && t.minutes <= 600)) throw new Fail(400, 'Duration must be between 1 and 600 minutes.');
   if (!(t.opens > 0)) throw new Fail(400, 'Choose the date and the starting time.');
+  if (t.own && !(t.closes > t.opens)) throw new Fail(400, 'The last date and time must be after the opening time.');
+  if (t.own && t.closes - t.opens > 60 * 864e5) throw new Fail(400, 'A test can stay open for up to 60 days.');
   if (!(t.mc > 0 && t.mc <= 100 && t.mw >= 0 && t.mw <= 100)) throw new Fail(400, 'Check the marks.');
   return t;
 };
-app.post('/api/a/tests', admin, (q, r) => { const t = testBody(q.body); if (t.opens && t.closes <= Date.now()) throw new Fail(400, 'This time is already over. Choose a later time.'); const x = run('INSERT INTO tests(name,minutes,opens,closes,mc,mw,shuffle,published,active) VALUES(?,?,?,?,?,?,?,?,?)', t.name, t.minutes, t.opens, t.closes, t.mc, t.mw, t.shuffle, t.published, t.opens ? t.active : 0); log('Test created: ' + t.name); r.json({ id: Number(x.lastInsertRowid) }); });
+app.post('/api/a/tests', admin, (q, r) => {
+  const t = testBody(q.body), from = q.body?.from ? testOf(q.body.from) : null; let made;
+  if (t.opens && t.closes <= Date.now()) throw new Fail(400, 'This time is already over. Choose a later time.');
+  const v = [t.name, t.minutes, t.opens, t.closes, t.mc, t.mw, t.shuffle, t.published, t.opens ? t.active : 0, t.own];
+  if (from?.paper) { run('UPDATE tests SET name=?,minutes=?,opens=?,closes=?,mc=?,mw=?,shuffle=?,published=?,active=?,own=?,paper=0 WHERE id=?', ...v, from.id); made = from.id; ranks.delete(made); } // a kept paper becomes the new test
+  else tx(() => {
+    made = Number(run('INSERT INTO tests(name,minutes,opens,closes,mc,mw,shuffle,published,active,own) VALUES(?,?,?,?,?,?,?,?,?,?)', ...v).lastInsertRowid);
+    if (from) { // the paper of another test is copied, with its pictures
+      const c = 'no,pos,subject,type,text,options,key,solution,chapter,concept,difficulty,image,solimage,oimages';
+      run(`INSERT INTO questions(test_id,${c}) SELECT ?,${c} FROM questions WHERE test_id=? ORDER BY pos`, made, from.id);
+      const dir = path.join(IMG, String(from.id)); if (fs.existsSync(dir)) fs.cpSync(dir, path.join(IMG, String(made)), { recursive: true });
+    }
+  });
+  log('Test created: ' + t.name); r.json({ id: made });
+});
 app.put('/api/a/tests/:id', admin, (q, r) => {
   const o = testOf(q.params.id), t = testBody(q.body);
-  if (one('SELECT 1 FROM attempts WHERE test_id=?', o.id) && (t.shuffle !== o.shuffle || t.minutes !== o.minutes || t.opens !== o.opens)) throw new Fail(409, 'Students have started this test, so its time cannot change. Use Live view to give a student extra time.');
-  if (t.opens && t.opens !== o.opens && t.closes <= Date.now()) throw new Fail(400, 'This time is already over. Choose a later time.');
-  run('UPDATE tests SET name=?,minutes=?,opens=?,closes=?,mc=?,mw=?,shuffle=?,published=? WHERE id=?', t.name, t.minutes, t.opens, t.closes, t.mc, t.mw, t.shuffle, t.published, o.id); ranks.delete(o.id); log('Test changed: ' + t.name); r.json({ ok: 1 });
+  if (one('SELECT 1 FROM attempts WHERE test_id=?', o.id)) { // only the last date can still change
+    if (t.shuffle !== o.shuffle || t.minutes !== o.minutes || t.opens !== o.opens || t.own !== o.own) throw new Fail(409, 'Students have started this test, so its time cannot change. Use Live view to give a student extra time.');
+    if (!t.own) t.closes = o.closes;
+  }
+  if (t.opens && (t.opens !== o.opens || t.closes !== o.closes) && t.closes <= Date.now()) throw new Fail(400, 'This time is already over. Choose a later time.');
+  run('UPDATE tests SET name=?,minutes=?,opens=?,closes=?,mc=?,mw=?,shuffle=?,published=?,own=? WHERE id=?', t.name, t.minutes, t.opens, t.closes, t.mc, t.mw, t.shuffle, t.published, t.own, o.id); ranks.delete(o.id); log('Test changed: ' + t.name); r.json({ ok: 1 });
 });
 app.post('/api/a/tests/:id/active', admin, (q, r) => { // Publish, or take back
   const t = testOf(q.params.id), on = !!q.body?.on;
@@ -296,8 +324,20 @@ app.post('/api/a/tests/:id/active', admin, (q, r) => { // Publish, or take back
   } else if (one('SELECT 1 FROM attempts WHERE test_id=?', t.id)) throw new Fail(409, 'Students have started this test, so it cannot be taken back.');
   run('UPDATE tests SET active=? WHERE id=?', on ? 1 : 0, t.id); log(`Test ${on ? 'published' : 'taken back'}: ${t.name}`); r.json({ ok: 1 });
 });
+// Stops a live test. Nobody can start it any more. With "all", the students who are writing are submitted too.
+app.post('/api/a/tests/:id/stop', admin, (q, r) => {
+  const t = testOf(q.params.id), now = Date.now(), list = all('SELECT * FROM attempts WHERE test_id=? AND submitted IS NULL', t.id);
+  if (!t.active || now < t.opens || (now >= t.closes && !list.length)) throw new Fail(409, 'This test is not live now.');
+  tx(() => { if (now < t.closes) run('UPDATE tests SET closes=? WHERE id=?', now, t.id); if (q.body?.all === true) list.forEach(a => finish(a, 3)); });
+  log(`Test stopped: ${t.name}${q.body?.all === true ? `, ${list.length} students submitted` : ''}`); r.json({ ended: q.body?.all === true ? list.length : 0 });
+});
 app.post('/api/a/tests/:id/publish', admin, (q, r) => { const t = testOf(q.params.id); run('UPDATE tests SET published=? WHERE id=?', q.body?.on ? 1 : 0, t.id); log(`Results ${q.body?.on ? 'shown' : 'hidden'}: ${t.name}`); r.json({ ok: 1 }); });
-app.delete('/api/a/tests/:id', admin, (q, r) => { const t = testOf(q.params.id); if (q.get('X-Confirm') !== String(t.id)) throw new Fail(400, 'Not confirmed.'); run('DELETE FROM tests WHERE id=?', t.id); ranks.delete(t.id); fs.rmSync(path.join(IMG, String(t.id)), { recursive: true, force: true }); log('Test deleted: ' + t.name); r.json({ ok: 1 }); });
+app.delete('/api/a/tests/:id', admin, (q, r) => { const t = testOf(q.params.id); if (q.get('X-Confirm') !== String(t.id)) throw new Fail(400, 'Not confirmed.');
+  if (q.query.keep === '1' && one('SELECT 1 FROM questions WHERE test_id=?', t.id)) { // the test and its answers go, the question paper stays
+    tx(() => { run('DELETE FROM attempts WHERE test_id=?', t.id); run('UPDATE tests SET paper=1, active=0, own=0, opens=0, closes=0 WHERE id=?', t.id); });
+    ranks.delete(t.id); log('Test deleted, questions kept: ' + t.name); return r.json({ kept: 1 });
+  }
+  run('DELETE FROM tests WHERE id=?', t.id); ranks.delete(t.id); fs.rmSync(path.join(IMG, String(t.id)), { recursive: true, force: true }); log('Test deleted: ' + t.name); r.json({ ok: 1 }); });
 app.post('/api/a/tests/:id/questions', admin, up.single('file'), async (q, r) => {
   const t = testOf(q.params.id);
   if (!q.file) throw new Fail(400, 'Choose an Excel file.');

@@ -62,6 +62,6 @@ export const ErrorBox = ({ error }) => error && <div className="card err" role="
 export const savePdf = name => { const t = document.title; document.title = name.replace(/[^\p{L}\p{N} ._-]/gu, ''); addEventListener('afterprint', () => { document.title = t; }, { once: true }); print(); };
 export const day = t => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 export const Marks = ({ m, max }) => <span className="nw">{mn(m)}/{max}</span>;
-export const Pct = ({ v }) => <span className={'pc ' + (v >= 70 ? 'hi' : v >= 40 ? 'mid' : 'lo')}>{mn(v.toFixed(0))}%</span>;
+export const Pct = ({ v }) => <span className={'pc ' + (v >= 70 ? 'hi' : v >= 40 ? 'mid' : 'lo')}>{mn(String(Math.round(v) || 0))}%</span>;
 // A wide table where the whole row can be selected. On a phone it scrolls sideways and the first column stays in view.
 export const RowTable = ({ head, rows }) => <div className="rt"><table><thead><tr>{head.map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map(r => <tr key={r.key} className={r.open ? 'go1' : ''} onClick={r.open || undefined}>{r.cells.map((c, i) => <td key={i}>{i === (r.at ?? 0) && r.open ? <button type="button" className="rowb" onClick={e => { e.stopPropagation(); r.open(); }}>{c}</button> : c}</td>)}</tr>)}</tbody></table></div>;

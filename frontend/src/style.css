@@ -229,5 +229,11 @@ th{background:none;font-size:13.5px;padding:10px 12px;white-space:nowrap}td{padd
 .sheet .head .row{display:none}.sheet .head h1{font-size:18pt}.sheet .card{border:1px solid var(--line);box-shadow:none}.sheet .royal{padding:5mm 8mm 0;break-inside:avoid}.sheet .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:4mm;break-inside:avoid}.sheet .stats .card:nth-child(n){padding:3.5mm 5mm;border-top:1px solid var(--line)}.sheet .stats .n{font-size:18pt;margin-top:1mm}
 .sheet .rt{overflow:visible;margin:0}.sheet .card:has(.rt){break-inside:auto}.sheet .rt table{font-size:9.5pt}.sheet .rt td{padding:2mm 2mm}.sheet .rt th{padding:2mm;font-size:9pt}.sheet .rt thead{display:table-header-group}.sheet .rt tr{break-inside:avoid}.sheet .pc{font-size:9pt}.sheet .rk{height:7mm;min-width:7mm;font-size:9pt}}
 
+/* test timing form, stop button, notes */
+.b.red,.b.red:hover{background:#c8281e;border-color:#c8281e;color:#fff}.b.red:hover{background:#a81f17}.stops{display:grid;gap:10px}.stops .b{width:100%;justify-content:center}
+fieldset{border:0;padding:0;margin:0;min-width:0}legend{padding:0;margin-bottom:6px;font-weight:600}.dtm{display:grid;grid-template-columns:1.3fr 1fr;gap:10px}.dtm legend{grid-column:1/-1}@media(max-width:480px){.dtm{grid-template-columns:1fr}}
+.modes{display:grid;gap:8px}.modes label{display:flex;gap:12px;align-items:flex-start;padding:11px 14px;border:1.5px solid var(--line);border-radius:12px;cursor:pointer;font-weight:400}.modes label.on{border-color:var(--dk2);background:var(--soft)}.modes input{margin-top:4px;flex:none;width:18px;height:18px;min-height:0;accent-color:var(--dk2)}.modes b,.modes small{display:block}
+.note1{background:#fff6e2;border:1px solid #f0dcae;border-radius:14px;padding:12px 16px;color:#4b3a12}
+
 /* ---------- colours of the website: change them here ---------- */
 :root{--d0:#082655;--dk:#0c2c5f;--dk2:#113a7a;--r1:#113a7a;--r2:var(--dk);--r3:var(--dk);--ink0:#1a2440;--on:#1c2238;--ac:#dfa54a;--hi:#f8d58e;--gold:var(--ac);--bg:#f3f5fa;--card:#fff;--line:#e2e7f1;--soft:#eef2f9;--none:#e0e6f1;--mute:#5b6783}
