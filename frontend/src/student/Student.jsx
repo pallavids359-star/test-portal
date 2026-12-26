@@ -33,9 +33,8 @@ function Tests({ home, start, refresh }) {
     {past.length > 0 && <section className="card"><h2 style={{ marginBottom: 12 }}>Finished tests</h2><Table head={['Test', 'Date', 'Status']} rows={past.map(t => ({ key: t.id, cells: [t.name, when(t.opens), t.state === 'closed' ? 'Not written' : t.state === 'result' ? <a href={'#result/' + t.id} style={{ color: 'inherit' }}>See result</a> : 'Submitted'] }))} /></section>}</div>;
 }
 function Results({ home }) {
-  const list = home.tests.filter(t => t.taken), soon = list.filter(t => t.score && t.wait);
+  const list = home.tests.filter(t => t.taken);
   return <div className="wrap"><PageHead title="Result" text="Open a test to see your marks, weak chapters and solutions." />
-    {soon.map(t => <p className="note1" key={t.id}><b>{t.name}:</b> select the row to see your analytics. Your rank{t.wait.answers && ', the right answers and the solutions'} will appear when all students have finished ({t.wait.done} of {t.wait.total} done), or after {when(t.closes)}.</p>)}
     {list.length ? <section className="card"><TestsReport tests={list.map(t => ({ ...t, shut: t.state !== 'result', waiting: 'Not published yet' }))} open={t => go('result/' + t.id)} /></section>
       : <section className="card"><h2>No results yet</h2><p className="m">Your result appears here after you write a test and the college publishes it.</p></section>}</div>;
 }
