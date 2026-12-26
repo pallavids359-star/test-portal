@@ -142,16 +142,21 @@ const finish = (a, auto) => { run('UPDATE attempts SET submitted=?, auto=? WHERE
 setInterval(() => { for (const a of all('SELECT * FROM attempts WHERE submitted IS NULL AND ends<?', Date.now() - GRACE)) finish(a, 1); run('DELETE FROM sessions WHERE expires<?', Date.now()); }, 3000).unref();
 const mine = q => { const a = one('SELECT * FROM attempts WHERE id=? AND student_id=?', id(q.body?.attempt), q.s.student_id); if (!a) throw new Fail(404, 'Attempt not found.'); return a; };
 
-// When the answers must stay closed for a student who has submitted:
-// - students write at different times: until nobody can start any more and nobody is writing;
-// - the test ended because the student left it: until the test is over, because the student may be let in again.
+// A test is finished when nobody is writing and either every student (suspended logins are not counted) has submitted, or the last date has passed.
+// Until then students see their own analytics, but not their rank. When students write at different times, the right answers and solutions also wait.
 const writing = t => one('SELECT count(*) n FROM attempts WHERE test_id=? AND submitted IS NULL AND ends>?', t.id, Date.now()).n;
-const sealed = (auto, t) => t.own ? Date.now() < t.closes || writing(t) > 0 : auto === 2 && Date.now() < t.closes;
+const progress = t => ({ total: one('SELECT count(*) n FROM students WHERE off=0').n, done: one('SELECT count(*) n FROM attempts a JOIN students s ON s.id=a.student_id WHERE a.test_id=? AND a.submitted IS NOT NULL AND s.off=0', t.id).n });
+const finished = t => { if (writing(t)) return false; if (Date.now() >= t.closes) return true; const p = progress(t); return p.done >= p.total; };
+const waiting = t => finished(t) ? null : { ...progress(t), closes: t.closes, answers: !!t.own };
+// A student whose test ended for leaving it may be let in again, so that result stays closed until the test is finished.
+const held = (auto, t) => auto === 2 && !finished(t);
+// The student's own result without the right answers: only the answers they got right are recognisable.
+const hideKeys = (qs, at) => qs.map((q, i) => ({ ...q, key: q.key === 'BONUS' ? q.key : Score.stat(at, q, i) === 'c' ? at.ans[i] : '?', solution: '', solimage: '' }));
 app.get('/api/s/home', student, (q, r) => {
-  const now = Date.now();
+  const now = Date.now(), mark = t => { if (!t.sub || !t.published || held(t.auto, t)) return { score: null }; const wait = waiting(t), score = scoreOf(t, q.s.student_id); return { wait, score: wait && score ? { ...score, rank: null } : score }; };
   r.json({ now, tests: all('SELECT t.*, (SELECT count(*) FROM questions WHERE test_id=t.id) n, a.id aid, a.submitted sub, a.auto, a.ends FROM tests t LEFT JOIN attempts a ON a.test_id=t.id AND a.student_id=? ORDER BY t.opens DESC', q.s.student_id).filter(t => t.n && t.opens && (t.active || t.aid)).map(t => ({
-    id: t.id, own: t.own, score: t.sub && t.published && !(t.auto === 2 && sealed(2, t)) ? scoreOf(t, q.s.student_id) : null, taken: t.sub, name: t.name, minutes: t.minutes, opens: t.opens, closes: t.closes, n: t.n, mc: t.mc, mw: t.mw,
-    state: t.aid ? (t.sub ? (t.published && !sealed(t.auto, t) ? 'result' : 'submitted') : 'running') : now < t.opens ? 'upcoming' : now >= t.closes ? 'closed' : 'open',
+    id: t.id, own: t.own, ...mark(t), taken: t.sub, name: t.name, minutes: t.minutes, opens: t.opens, closes: t.closes, n: t.n, mc: t.mc, mw: t.mw,
+    state: t.aid ? (t.sub ? (t.published && !held(t.auto, t) ? 'result' : 'submitted') : 'running') : now < t.opens ? 'upcoming' : now >= t.closes ? 'closed' : 'open',
     sections: all('SELECT subject, sum(type=\'MCQ\') mcq, sum(type=\'NUM\') num FROM questions WHERE test_id=? GROUP BY subject ORDER BY min(pos)', t.id)
   })) });
 });
@@ -199,14 +204,15 @@ app.get('/api/s/result/:test', student, (q, r) => {
   if (!t.published) throw new Fail(403, 'The result is not published yet.');
   const v = ranked(t), s = v.rows.find(x => x.at.student === q.s.student_id);
   if (!s) throw new Fail(404, 'There is no result for you in this test.');
-  if (sealed(s.at.auto, t)) throw new Fail(403, s.at.auto === 2 ? 'Your test ended because you left it. The result opens when the test time is over.' : 'The answers and solutions open after the test closes for everyone.');
-  r.json({ cls: v.cls ??= Score.perQuestion(v.rows.map(x => x.at), v.qs), test: t, questions: v.qs, at: s.at, rank: s.rank, pc: s.pc, of: v.rows.length, running: Date.now() < t.closes });
+  if (held(s.at.auto, t)) throw new Fail(403, 'Your test ended because you left it. The result opens when everyone has finished.');
+  const wait = waiting(t);
+  r.json({ cls: v.cls ??= Score.perQuestion(v.rows.map(x => x.at), v.qs), test: t, questions: wait?.answers ? hideKeys(v.qs, s.at) : v.qs, at: s.at, rank: wait ? null : s.rank, pc: wait ? null : s.pc, of: v.rows.length, wait });
 });
 app.get('/img/:test/:file', (q, r) => {
   const s = session(q), t = id(q.params.test), f = q.params.file;
   if (!s) throw new Fail(401, 'Please sign in again.');
   if (s.student_id) {
-    const a = one('SELECT a.submitted, a.auto, t.id, t.published, t.own, t.closes FROM attempts a JOIN tests t ON t.id=a.test_id WHERE a.test_id=? AND a.student_id=?', t, s.student_id), result = a?.submitted && a.published && !sealed(a.auto, a);
+    const a = one('SELECT a.submitted, a.auto, t.id, t.published, t.own, t.closes FROM attempts a JOIN tests t ON t.id=a.test_id WHERE a.test_id=? AND a.student_id=?', t, s.student_id), result = a?.submitted && a.published && !held(a.auto, a) && !(a.own && !finished(a));
     const ok = a && (one('SELECT 1 FROM questions WHERE test_id=? AND (image=? OR EXISTS(SELECT 1 FROM json_each(oimages) WHERE value=?))', t, f, f) || (result && one('SELECT 1 FROM questions WHERE test_id=? AND solimage=?', t, f)));
     if (!ok) throw new Fail(404, 'Not found.');
   }

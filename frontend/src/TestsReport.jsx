@@ -9,7 +9,7 @@ export default function TestsReport({ tests, open }) {
     const s = t.score, date = <span className="soft">{day(t.opens || t.started)}</span>;
     return {
       key: t.id, open: s && !t.shut && (() => open(t)), label: t.name, cells: s
-        ? [<b>{t.name}</b>, date, ...subs.map(k => { const x = s.subs.find(y => y.name === k); return x ? <Marks m={x.m} max={x.max} /> : '–'; }), <b><Marks m={s.m} max={s.max} /></b>, <Pct v={s.m / s.max * 100} />, <>{s.rank}<span className="soft">/{s.of}</span></>, <span className="cg">{s.c}</span>, <span className="cr">{s.w}</span>, <span className="cb">{s.b}</span>, tm(s.t)]
+        ? [<b>{t.name}</b>, date, ...subs.map(k => { const x = s.subs.find(y => y.name === k); return x ? <Marks m={x.m} max={x.max} /> : '–'; }), <b><Marks m={s.m} max={s.max} /></b>, <Pct v={s.m / s.max * 100} />, s.rank == null ? <span className="soft" title="When all students have finished">Later</span> : <>{s.rank}<span className="soft">/{s.of}</span></>, <span className="cg">{s.c}</span>, <span className="cr">{s.w}</span>, <span className="cb">{s.b}</span>, tm(s.t)]
         : [<b>{t.name}</b>, date, ...subs.map(() => '–'), <span className="soft">{t.waiting || 'Writing now'}</span>, '–', '–', '–', '–', '–', '–']
     };
   })} />;
